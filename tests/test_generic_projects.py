@@ -243,3 +243,32 @@ def test_dashboard_pages_and_method_form(client):
     r = client.post(f"/p/{pid}/edit", data={"csrf": tok, "goal": "g", "default_taxonomy": "bogus", "next": f"/p/{pid}"},
                     headers={"Origin": "http://testserver"})
     assert svc.repo.project_row(pid)["default_taxonomy"] == "pain_point" and "m=bad" in r.headers["location"]
+
+
+# ------------------------------------------------------------------ acceptance-test follow-ups --
+def test_project_batch_is_limited_to_the_project_sources(two):
+    ids = {i["id"] for i in two.get_unclassified(project="ideas", prefilter="none", skip_noise=False, limit=50)["items"]}
+    assert ids == {"a1", "a2", "a3"}                                               # etsy only; devtools post b1 excluded
+    r = two.get_unclassified(project="dev-tools", limit=50)
+    assert {i["id"] for i in r["items"]} == {"a1", "a2", "a3", "b1"} and r["unclassified_total"] == 4   # core + candidate sources
+    assert r["scope"] == {"project": "dev-tools", "sources": ["devtools", "etsy"]} or set(r["scope"]["sources"]) == {"devtools", "etsy"}
+    two.project_add_subreddits("dev-tools", [{"name": "etsy", "role": "rejected", "why": "off topic"}])
+    r = two.get_unclassified(project="dev-tools", limit=50)
+    assert {i["id"] for i in r["items"]} == {"b1"} and r["unclassified_total"] == 1  # rejected source leaves the scope
+    r = two.get_unclassified(project="dev-tools", subreddit="etsy", limit=50)       # explicit subreddit overrides the scope
+    assert {i["id"] for i in r["items"]} == {"a1", "a2", "a3"} and "scope" not in r
+    assert two.get_unclassified(taxonomy="tool_signal", limit=50)["unclassified_total"] == 4   # no project: unchanged, global
+    two.project_create("empty", default_taxonomy="tool_signal")
+    assert "no sources yet" in two.get_unclassified(project="empty")["error"]
+    assert "error" in two.get_unclassified(taxonomy="tool_signal", project="ghost")
+
+
+def test_digest_takeaway_comes_only_from_the_project(two):
+    two.save_insights("ideas", [{"kind": "post", "ref_id": "b1", "takeaway": "ideas-project note"}])
+    two.save_insights("dev-tools", [{"kind": "post", "ref_id": "a1", "takeaway": "devtools note"}])
+    two.project_update("ideas", default_taxonomy="pain_point")
+    two.project_add_subreddits("ideas", [{"name": "devtools", "role": "candidate", "why": "shared"}])
+    top = lambda name: {r["id"]: r["takeaway"] for r in two.repo.digest_posts(
+        ["etsy", "devtools"], 0, 2 * 10**9, tid=two.repo._tid(two.repo.project_row(name)["id"]), pid=two.repo.project_row(name)["id"])["top"]}
+    assert top("dev-tools").get("b1") is None and top("dev-tools")["a1"] == "devtools note"   # no leak from 'ideas'
+    assert top("ideas")["b1"] == "ideas-project note" and top("ideas").get("a1") is None

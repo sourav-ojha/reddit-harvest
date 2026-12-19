@@ -274,7 +274,7 @@ class InsightsRepo:
             "GROUP BY t2.id ORDER BY COUNT(*) DESC LIMIT ?) GROUP BY t.name, week ORDER BY t.name, week", (pid, after, before, pid, top))
         return [dict(r) for r in rows]
 
-    def digest_posts(self, subs: list[str], after: int, before: int, limit: int = 8, tid: int = -1) -> dict[str, Any]:
+    def digest_posts(self, subs: list[str], after: int, before: int, limit: int = 8, tid: int = -1, pid: int = 0) -> dict[str, Any]:
         ph, args = self._subs_clause(subs)
         per_sub = self.conn.execute(
             f"SELECT p.subreddit_lc AS sub, COUNT(*) AS posts, SUM(p.is_removed) AS removed FROM posts p WHERE p.subreddit_lc IN ({ph}) "
@@ -282,9 +282,11 @@ class InsightsRepo:
         top = self.conn.execute(
             "SELECT p.id, p.subreddit, p.title, p.score, p.num_comments, p.created_utc, "
             "(SELECT MAX(c.score) FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.taxonomy_id=? AND c.is_positive=1) AS pain_score, "
-            "(SELECT ii.takeaway FROM item_insights ii WHERE ii.item_kind='post' AND ii.item_id=p.id LIMIT 1) AS takeaway "
+            "(SELECT ii.takeaway FROM item_insights ii WHERE ii.item_kind='post' AND ii.item_id=p.id "
+            " AND ii.project_id IN (0, ?) ORDER BY ii.project_id DESC LIMIT 1) AS takeaway "
             f"FROM posts p WHERE p.subreddit_lc IN ({ph}) AND p.created_utc>=? AND p.created_utc<? AND p.is_removed=0 "
-            "ORDER BY (pain_score IS NULL), pain_score DESC, COALESCE(p.num_comments,0) DESC LIMIT ?", [tid, *args, after, before, limit])
+            "ORDER BY (pain_score IS NULL), pain_score DESC, COALESCE(p.num_comments,0) DESC LIMIT ?",
+            [tid, pid, *args, after, before, limit])
         unrev = self.conn.execute(
             f"SELECT COUNT(*) FROM posts p WHERE p.subreddit_lc IN ({ph}) AND p.created_utc>=? AND p.created_utc<? AND p.is_removed=0 "
             "AND NOT EXISTS (SELECT 1 FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.taxonomy_id=?)",

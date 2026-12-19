@@ -94,6 +94,17 @@ class Phase35Service:
         pf_note = None
         if prefilter != "none" and not phrases:
             prefilter, pf_note = "none", f"taxonomy {tax['name']!r} defines no prefilter phrases: ran with prefilter='none'"
+        # a project scopes the batch to its own non-rejected sources; an explicit subreddit overrides that
+        scope_subs, scope = None, None
+        if project is not None and not subreddit:
+            proj = self.repo.project_row(project)
+            if not proj:
+                return {"error": f"no project {project!r}"}
+            scope_subs = [x["subreddit"] for x in self.repo.project_sources(proj["id"]) if x["role"] != "rejected"]
+            scope = {"project": proj["name"], "sources": scope_subs}
+            if not scope_subs:
+                return {"error": f"project {proj['name']!r} has no sources yet: add them with project_add_subreddits, "
+                                 "or pass subreddit="}
         now = self._now()
         limit = max(1, min(limit, 50))
         a, b = parse_when(after, None, now), parse_when(before, None, now)
@@ -102,7 +113,7 @@ class Phase35Service:
         n_noise = n_nosignal = n_held = 0
         to_skip: list[tuple[str, str]] = []
         while len(items) < limit and scanned < 3000:
-            rows = self.repo.unclassified_posts(tax["id"], subreddit, a, b, min_comments, min_score, chunk, offset)
+            rows = self.repo.unclassified_posts(tax["id"], subreddit, a, b, min_comments, min_score, chunk, offset, scope_subs)
             if not rows:
                 break
             offset += chunk
@@ -148,7 +159,8 @@ class Phase35Service:
             "filtered_out": {"noise_solicitation_or_promo": n_noise, "no_signal": n_nosignal, "auto_skipped": auto_skipped,
                              "held_back_busy_threads": n_held},
             "prefilter_used": {"mode": prefilter, "skip_noise": skip_noise},
-            "unclassified_total": self.repo.count_unclassified_posts(tax["id"], subreddit),
+            "unclassified_total": self.repo.count_unclassified_posts(tax["id"], subreddit, scope_subs),
+            **({"scope": scope} if scope else {}),
             "how_to_save": "call save_classifications(taxonomy, results=[{item_id, labels, rationale, score?}]); "
                            "call mark_skipped(taxonomy, item_ids, reason) for items that are plain noise",
         }

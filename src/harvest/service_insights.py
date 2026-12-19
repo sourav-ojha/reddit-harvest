@@ -190,7 +190,7 @@ class InsightsService:
         subs = self._live_subs(pid)
         anchor = self._anchor(subs) if subs else self._now()
         after = anchor - days * DAY
-        dp = self.repo.digest_posts(subs, after, anchor + 1, tid=self.repo._tid(pid)) if subs else {"per_sub": [], "top": [], "unreviewed": 0}
+        dp = self.repo.digest_posts(subs, after, anchor + 1, tid=self.repo._tid(pid), pid=pid) if subs else {"per_sub": [], "top": [], "unreviewed": 0}
         now = self._now()
         acts = self.repo.actions_changed_since(pid, now - days * DAY)
         open_actions = self.repo.project_actions(pid, "open")

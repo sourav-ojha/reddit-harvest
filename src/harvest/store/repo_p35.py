@@ -49,7 +49,7 @@ class Phase35Repo:
     # ---- classifications ----------------------------------------------------------------------
     def unclassified_posts(
         self, taxonomy_id: int, subreddit: str | None, after: int | None, before: int | None,
-        min_comments: int, min_score: int | None, limit: int, offset: int,
+        min_comments: int, min_score: int | None, limit: int, offset: int, subs: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         where = [
             "p.is_removed = 0", "COALESCE(p.selftext,'') NOT IN ('[removed]', '[deleted]')",
@@ -58,6 +58,8 @@ class Phase35Repo:
         args: list[Any] = [taxonomy_id]
         if subreddit:
             where.append("p.subreddit_lc=?"); args.append(subreddit.lower().removeprefix("r/"))
+        elif subs is not None:   # project scope: only the project's sources (an empty list matches nothing)
+            where.append(f"p.subreddit_lc IN ({','.join('?' for _ in subs) or 'NULL'})"); args.extend(subs)
         if after is not None:
             where.append("p.created_utc>=?"); args.append(after)
         if before is not None:
@@ -72,13 +74,15 @@ class Phase35Repo:
         )
         return [dict(r) for r in self.conn.execute(sql, (*args, limit, offset))]
 
-    def count_unclassified_posts(self, taxonomy_id: int, subreddit: str | None = None) -> int:
+    def count_unclassified_posts(self, taxonomy_id: int, subreddit: str | None = None, subs: list[str] | None = None) -> int:
         sql = ("SELECT COUNT(*) FROM posts p WHERE p.is_removed=0 AND COALESCE(p.selftext,'') NOT IN ('[removed]', '[deleted]') "
                "AND NOT EXISTS (SELECT 1 FROM classifications c "
                "WHERE c.item_kind='post' AND c.item_id=p.id AND c.taxonomy_id=?)")
         args: list[Any] = [taxonomy_id]
         if subreddit:
-            sql += " AND p.subreddit_lc=?"; args.append(subreddit.lower())
+            sql += " AND p.subreddit_lc=?"; args.append(subreddit.lower().removeprefix("r/"))
+        elif subs is not None:
+            sql += f" AND p.subreddit_lc IN ({','.join('?' for _ in subs) or 'NULL'})"; args.extend(subs)
         return self.conn.execute(sql, args).fetchone()[0]
 
     def reset_prefilter_skips(self, taxonomy_id: int, subreddit: str | None = None, min_comments: int | None = None) -> int:

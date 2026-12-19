@@ -189,6 +189,13 @@ allowed; global pages hide positives unless a taxonomy is chosen).
 - Not done (deferred by the plan): platform column and namespaced ids, widening finding/entity kinds, neutral UI wording
   ("pain points" labels and `pain_score` names remain), retiring `project_items`.
 
+### v3 follow-up from the second-project acceptance test
+- `get_unclassified(project=...)` without `subreddit` is now limited to the project's non-rejected sources (response has `scope`;
+  `unclassified_total` follows it; a project with no sources returns an error). Before, it scanned every stored post.
+- The digest's per-post `takeaway` now comes only from the project's own insights (plus global ones), not another project's.
+- Still open (low): `project_brief.method.stats` is taxonomy-wide, not project-wide; the tag namespace is global when
+  `tag_items` is called without a project.
+
 ## Known gaps
 - Classification of comments is supported by the schema (`item_kind='comment'`) but there is no comment batch tool yet.
 - Dashboard has no drag-and-drop (idea stage is a dropdown) and no clustering view; charts are static SVG without zoom.

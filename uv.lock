@@ -994,9 +994,14 @@ source = { editable = "." }
 dependencies = [
     { name = "datasette" },
     { name = "httpx" },
+    { name = "jinja2" },
+    { name = "markdown-it-py" },
     { name = "mcp" },
+    { name = "python-multipart" },
     { name = "pyyaml" },
+    { name = "starlette" },
     { name = "typer" },
+    { name = "uvicorn" },
 ]
 
 [package.dev-dependencies]
@@ -1008,9 +1013,14 @@ dev = [
 requires-dist = [
     { name = "datasette", specifier = ">=0.65" },
     { name = "httpx", specifier = ">=0.27" },
+    { name = "jinja2", specifier = ">=3.1" },
+    { name = "markdown-it-py", specifier = ">=3" },
     { name = "mcp", specifier = ">=1.2" },
+    { name = "python-multipart", specifier = ">=0.0.9" },
     { name = "pyyaml", specifier = ">=6" },
+    { name = "starlette", specifier = ">=0.40" },
     { name = "typer", specifier = ">=0.12" },
+    { name = "uvicorn", specifier = ">=0.30" },
 ]
 
 [package.metadata.requires-dev]

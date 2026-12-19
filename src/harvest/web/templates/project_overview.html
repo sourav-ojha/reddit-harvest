@@ -1,0 +1,26 @@
+{% extends "project_base.html" %}{% block body %}
+<div class="grid g4" style="margin-bottom:14px">
+<div class="stat"><b>{{ sources|length }}</b><span>active sources ({{ rejected|length }} rejected)</span></div>
+<div class="stat"><b>{{ counts.posts }}</b><span>posts · {{ counts.reviewed }} reviewed · {{ counts.positives }} positive</span></div>
+<div class="stat"><b>{{ counts.findings }}</b><span>findings ({{ counts.findings_new }} to review)</span></div>
+<div class="stat"><b>{{ counts.open_actions }}</b><span>open actions</span></div></div>
+<div class="split"><div>
+<div class="card"><h3>Summary {% if summary %}<span class="muted small">v{{ summary.version }} · {{ summary.created_at|ago(now) }} · {{ summary.created_by }}</span>{% endif %}</h3>
+{% if summary %}<div class="md">{{ summary.summary_md|md }}</div>
+{% if summary.key_findings %}<h3 style="margin-top:12px">Key findings</h3><ul class="small">{% for k in summary.key_findings %}<li>{{ k }}</li>{% endfor %}</ul>{% endif %}
+{% if summary.open_questions %}<h3 style="margin-top:12px">Open questions</h3><ul class="small">{% for k in summary.open_questions %}<li>{{ k }}</li>{% endfor %}</ul>{% endif %}
+{% else %}<p class="muted">No summary yet. Use "Ask Claude" to have one written.</p>{% endif %}</div>
+<div class="card"><h3>Findings</h3>{% for f in findings %}<div style="padding:6px 0;border-bottom:1px solid var(--line)"><span class="badge b-{{ f.type }}">{{ f.type }}</span> {{ m.badge(f.status) }} <a href="/p/{{ project.id }}/findings#f{{ f.id }}">{{ f.title }}</a> {{ m.conf(f.confidence) }} <span class="muted small">{{ f.support }} for · {{ f.counter }} against</span></div>{% else %}<p class="muted small">None yet.</p>{% endfor %}
+<p class="small"><a href="/p/{{ project.id }}/findings">All findings and ideas</a></p></div>
+</div><div>
+<div class="card"><h3>Continue research</h3><ul class="small" style="padding-left:18px;margin:6px 0">{% for s in next_steps %}<li>{{ s }}</li>{% endfor %}</ul>
+<form method="post" action="/p/{{ project.id }}/ask" style="margin-top:10px">{{ m.csrf(csrf) }}<textarea name="ask" maxlength="1000" placeholder="Ask Claude to do something in this project, e.g. review unreviewed Etsy posts and write insights"></textarea>
+<div style="margin-top:6px"><button class="primary">Queue for Claude</button> <span class="small muted">Claude sees it with get_pending_requests.</span></div></form></div>
+<div class="card"><h3>Open actions</h3>{% for a in actions %}<div class="small" style="padding:4px 0">{{ m.badge(a.status) }} {{ a.title }} <span class="muted">· {{ a.owner }}{% if a.due %} · due {{ a.due|day }}{% endif %}</span></div>{% else %}<p class="muted small">None.</p>{% endfor %}<p class="small"><a href="/p/{{ project.id }}/actions">Actions</a></p></div>
+<div class="card"><h3>Sources</h3><table class="small"><tr><th>Subreddit</th><th>Role</th><th class="num">Posts</th><th class="num">Signal</th></tr>
+{% for s in sources %}<tr><td>r/{{ s.subreddit }}</td><td>{{ m.badge(s.role) }}</td><td class="num">{{ s.posts_stored }}</td><td class="num">{{ s.positives }}/{{ s.reviewed }}</td></tr>{% endfor %}</table>
+{% if rejected %}<p class="small muted" style="margin-top:8px">Rejected: {% for s in rejected %}r/{{ s.subreddit }}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+<p class="small"><a href="/p/{{ project.id }}/sources">Manage sources</a></p></div>
+{% if ideas %}<div class="card"><h3>Ideas</h3>{% for i in ideas %}<div class="small" style="padding:3px 0">{{ m.badge(i.status) }} <a href="/idea/{{ i.id }}">{{ i.title }}</a> <span class="muted">{{ i.maintenance_profile or '' }} · {{ '%.0f'|format(i.total_score) if i.total_score is not none else '–' }}</span></div>{% endfor %}</div>{% endif %}
+{% if tags %}<div class="card"><h3>Tags</h3>{% for t in tags %}<a class="chip" href="/p/{{ project.id }}/posts?tag={{ t.name }}">{{ t.name }} · {{ t.uses }}</a>{% endfor %}</div>{% endif %}
+</div></div>{% endblock %}

@@ -296,7 +296,7 @@ class Phase35Repo:
     def upsert_idea(self, idea_id: int | None, f: dict[str, Any]) -> int:
         now = int(time.time())
         cols = ["title", "problem_statement", "personas", "domain", "status", "maintenance_profile", "revenue_model",
-                "build_effort", "demand_score", "feasibility_score", "total_score", "notes_md", "project"]
+                "build_effort", "demand_score", "feasibility_score", "total_score", "notes_md", "project", "project_id"]
         if idea_id is None:
             with self.conn:
                 cur = self.conn.execute(

@@ -10,6 +10,7 @@ from typing import Any
 
 from . import db, fts
 from .repo_p35 import Phase35Repo
+from .repo_ws import WorkspaceRepo
 
 
 class QueryRejected(Exception):
@@ -23,7 +24,7 @@ _ALLOWED_ACTIONS = {
 }
 
 
-class Repo(Phase35Repo):
+class Repo(Phase35Repo, WorkspaceRepo):
     def __init__(self, path: Path | str):
         self.path = str(path)
         self._local = threading.local()

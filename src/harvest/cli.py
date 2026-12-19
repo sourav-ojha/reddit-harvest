@@ -148,34 +148,61 @@ def mcp() -> None:
     main()
 
 
+def _dashboard_guard(host: str, allow_remote: bool) -> None:
+    if host not in ("127.0.0.1", "localhost", "::1") and not allow_remote:
+        typer.echo(f"Refusing to bind {host}: the dashboard's write actions have no authentication. "
+                   "Use 127.0.0.1, or pass --allow-remote if something else protects it.", err=True)
+        raise typer.Exit(2)
+
+
+def _datasette_metadata(s: Settings) -> dict:
+    import yaml
+
+    meta = yaml.safe_load((PROJECT_ROOT / "dashboard" / "metadata.yml").read_text())
+    # Datasette names a database after its file stem; re-key the metadata to match whatever file is in use
+    meta["databases"] = {s.db_path.stem: next(iter(meta["databases"].values()))}
+    return meta
+
+
 @app.command()
 def dashboard(
     port: int = 8001,
     host: str = "127.0.0.1",
     allow_remote: bool = typer.Option(False, "--allow-remote", help="Bind a non-loopback host. The write actions have NO "
                                       "login: only use behind your own authentication (VPN, reverse proxy)."),
+    no_raw: bool = typer.Option(False, "--no-raw", help="Do not mount the raw SQL browser (Datasette) at /raw."),
 ) -> None:
-    """Stage-A dashboard: Datasette over the local database. Has write actions (queue work, set status) and no login,
-    so it only binds to loopback unless --allow-remote is given."""
-    if host not in ("127.0.0.1", "localhost", "::1") and not allow_remote:
-        typer.echo(f"Refusing to bind {host}: the dashboard's write actions have no authentication. "
-                   "Use 127.0.0.1, or pass --allow-remote if something else protects it.", err=True)
-        raise typer.Exit(2)
+    """Dashboard: projects, sources, posts, findings, actions, post pages (raw SQL browser at /raw). It has write
+    actions and no login, so it only binds to loopback unless --allow-remote is given."""
+    _dashboard_guard(host, allow_remote)
     s = Settings()
     s.ensure_dirs()
-    HarvestService(s)  # make sure db exists and is migrated
+    svc = HarvestService(s)  # make sure db exists and is migrated
+    from .web.app import serve
+
+    serve(host, port, svc, None if no_raw else _datasette_metadata(s), allow_remote=allow_remote)
+
+
+@app.command("dashboard-raw")
+def dashboard_raw(
+    port: int = 8002,
+    host: str = "127.0.0.1",
+    allow_remote: bool = typer.Option(False, "--allow-remote"),
+) -> None:
+    """The original stage-A dashboard on its own: Datasette over the local database (canned queries, SQL)."""
+    _dashboard_guard(host, allow_remote)
+    s = Settings()
+    s.ensure_dirs()
+    HarvestService(s)
     import tempfile
 
     import yaml
 
-    meta = yaml.safe_load((PROJECT_ROOT / "dashboard" / "metadata.yml").read_text())
-    # Datasette names a database after its file stem; re-key the metadata to match whatever file is in use
-    meta["databases"] = {s.db_path.stem: next(iter(meta["databases"].values()))}
     tmp = Path(tempfile.mkdtemp(prefix="harvest-ds-")) / "metadata.yml"
-    tmp.write_text(yaml.safe_dump(meta, sort_keys=False))
+    tmp.write_text(yaml.safe_dump(_datasette_metadata(s), sort_keys=False))
     cmd = [sys.executable, "-m", "datasette", "serve", str(s.db_path), "--host", host, "--port", str(port),
            "--metadata", str(tmp)]
-    typer.echo(f"Dashboard: http://{host}:{port}  (Ctrl-C to stop)")
+    typer.echo(f"Raw SQL dashboard: http://{host}:{port}  (Ctrl-C to stop)")
     raise SystemExit(subprocess.call(cmd))
 
 

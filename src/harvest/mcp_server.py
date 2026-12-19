@@ -29,6 +29,21 @@ HOW TO USE
 - Network tools are paced per source. Call them one after another, not in parallel; if a result carries
   retry_after_s, wait that long before retrying (a refused call sends no request and does not use budget).
 
+PROJECTS ARE THE MEMORY (read this first)
+- Starting or resuming work: project_list, then project_brief(project). It returns the goal, latest summary, sources
+  (core / candidate / rejected with the reason and live yield), findings, open actions, ideas and concrete next_steps.
+  Continue from there; never rediscover sources the brief already lists. Rejected sources keep their reason: do not retry them.
+- New project: project_create(name, goal), then project_add_subreddits(role + why for every source you considered,
+  including the ones you reject, with the reason).
+- Research output is NOT just labels. After classifying, run an insight pass and SAVE it:
+  * save_insights: per important post/comment a one-line takeaway (the "so what"), an exact quote, worth_acting_on, tags.
+  * tag_items / list_tags: short lower-case tags; call list_tags first and reuse existing ones.
+  * finding_add: a takeaway WITH evidence (post/comment ids stored locally, exact quotes) and counter-evidence when you
+    have it; honest confidence 0-1. Cited items must exist locally; quotes are checked against the stored text.
+  * action_add: concrete next steps (owner 'you' or 'claude', priority, due date).
+  * project_set_summary: what we know, what is uncertain, open questions. Write one at the end of every working session.
+- Update sources' role/why/yield_note as you learn which communities are worth it.
+
 CLASSIFICATION (you are the classifier; the app has no LLM key)
 - get_pending_requests first: the owner may have queued work from the dashboard (kind 'classify'). Finish with complete_request.
 - get_unclassified(taxonomy) returns a small batch + the rubric + label schema. Label every item per the rubric, then
@@ -128,15 +143,17 @@ def search_local(text: str, kind: str = "posts", limit: int = 25) -> dict:
 @mcp.tool()
 def query_local(sql: str, max_rows: int = 200) -> dict:
     """Run ONE read-only SELECT against the local SQLite store. Tables: posts, comments, subreddits, coverage,
-    fetch_log, source_health, projects, project_items, notes (+ posts_fts, comments_fts for FTS5 MATCH).
+    fetch_log, source_health, projects, project_items, notes, project_subreddits, tags, item_tags, item_insights,
+    findings, finding_evidence, action_items, project_summaries, activity_log (+ posts_fts, comments_fts for FTS5 MATCH).
     Select explicit columns; avoid raw_json unless needed (large). Writes are rejected. Output is capped (~40k chars)."""
     return _wrap(svc().query_local(sql, max_rows=max_rows))
 
 
 @mcp.tool()
-def project_create(name: str, question: str | None = None) -> dict:
-    """Create (or fetch) a research project: a named container for the question being researched."""
-    return svc().project_create(name, question)
+def project_create(name: str, question: str | None = None, goal: str | None = None) -> dict:
+    """Create (or fetch) a research project. question = what we want to learn; goal = the outcome the owner wants
+    (e.g. 'find niche micro-app ideas with near-zero maintenance'). Then add sources with project_add_subreddits."""
+    return svc().project_create(name, question, goal)
 
 
 @mcp.tool()
@@ -160,8 +177,118 @@ def project_get(project: str) -> dict:
 
 @mcp.tool()
 def project_list() -> dict:
-    """List research projects with item/note counts."""
+    """List research projects with status, goal and counts (sources, findings, open actions, ideas). Resume one with project_brief."""
     return svc().project_list()
+
+
+@mcp.tool()
+def project_brief(project: str) -> dict:
+    """RESUME A PROJECT in one call: goal, latest summary, sources by role with live yield (posts, removed %, signal
+    rate, watch), findings, open actions, ideas, tags, recent activity and next_steps. Call this first when continuing."""
+    return _wrap(svc().project_brief(project))
+
+
+@mcp.tool()
+def project_next_steps(project: str) -> dict:
+    """Concrete suggestions for what to do next in a project (stale sources, unreviewed backlog, overdue actions...)."""
+    return svc().project_next_steps(project)
+
+
+@mcp.tool()
+def project_update(project: str, goal: str | None = None, status: str | None = None, question: str | None = None) -> dict:
+    """Change a project's goal, question or status (active | paused | done)."""
+    return svc().project_update(project, goal=goal, status=status, question=question)
+
+
+@mcp.tool()
+def project_add_subreddits(project: str, items: list[dict]) -> dict:
+    """Record the subreddits a project considered. Each item: {name, role?: 'core'|'candidate'|'rejected', why?, yield_note?}.
+    Upserts. A rejected source MUST have a why (so the dead end is never explored twice). Use yield_note for evidence like
+    'signal 6%, 41% bodies removed'. Re-call with a new role to promote or demote a source."""
+    return svc().project_add_subreddits(project, items)
+
+
+@mcp.tool()
+def project_sources(project: str) -> dict:
+    """A project's sources with role, why and live stats computed from the store (posts stored, removed share, reviewed,
+    positives, signal rate, watch and last sync)."""
+    return _wrap(svc().project_sources(project))
+
+
+@mcp.tool()
+def project_set_summary(project: str, summary_md: str, key_findings: list[str] | None = None,
+                        open_questions: list[str] | None = None) -> dict:
+    """Write the project summary (versioned): what we know, what is uncertain, what changed since last time. Also pass
+    key_findings (3-7 one-liners) and open_questions. Write one at the end of each working session."""
+    return svc().project_set_summary(project, summary_md, key_findings, open_questions)
+
+
+@mcp.tool()
+def tag_items(items: list[dict], tags: list[str], project: str | None = None) -> dict:
+    """Tag items. items: [{kind: post|comment|idea|finding|subreddit, ref_id}]. Tags are short lower-case words
+    (a-z 0-9 _ . : -); call list_tags first and reuse existing ones. project scopes the tags to a project (omit = global)."""
+    return svc().tag_items(items, tags, project)
+
+
+@mcp.tool()
+def list_tags(project: str | None = None, limit: int = 100) -> dict:
+    """Existing tags with usage counts (global, or global + one project's)."""
+    return svc().list_tags(project, limit)
+
+
+@mcp.tool()
+def save_insights(project: str, items: list[dict]) -> dict:
+    """The per-item insight pass. items: [{kind: post|comment, ref_id, takeaway (one line: the 'so what'), quote? (exact
+    words from the item), worth_acting_on?: bool, tags?: [str]}]. Quotes are checked against the stored text; the response
+    lists any not found verbatim. Items must be stored locally."""
+    return svc().save_insights(project, items)
+
+
+@mcp.tool()
+def finding_add(project: str, title: str, type: str = "signal", body_md: str | None = None,
+                why_it_matters: str | None = None, confidence: float | None = None, evidence: list[dict] | None = None,
+                tags: list[str] | None = None, idea_id: int | None = None) -> dict:
+    """Record a finding: a takeaway WITH evidence. type: signal|pain|competitor|quote|trend|risk|question.
+    evidence: [{kind: post|comment, ref_id, quote?, stance?: 'support'|'counter'}] - include counter-evidence when you have
+    it. confidence 0-1. Cited items must be stored locally. A pain finding can be linked to an idea (idea_id)."""
+    return svc().finding_add(project, title, type=type, body_md=body_md, why_it_matters=why_it_matters,
+                             confidence=confidence, evidence=evidence, tags=tags, idea_id=idea_id)
+
+
+@mcp.tool()
+def finding_update(finding_id: int, status: str | None = None, title: str | None = None, body_md: str | None = None,
+                   why_it_matters: str | None = None, confidence: float | None = None, type: str | None = None,
+                   add_evidence: list[dict] | None = None, idea_id: int | None = None) -> dict:
+    """Update a finding (status: new|confirmed|rejected, text, confidence) and/or add more evidence."""
+    return svc().finding_update(finding_id, status=status, title=title, body_md=body_md, why_it_matters=why_it_matters,
+                                confidence=confidence, type=type, add_evidence=add_evidence, idea_id=idea_id)
+
+
+@mcp.tool()
+def finding_get(finding_id: int) -> dict:
+    """One finding with its evidence (quotes, verification flag, Reddit URL) and tags."""
+    return _wrap(svc().finding_get(finding_id))
+
+
+@mcp.tool()
+def action_add(project: str, title: str, detail: str | None = None, owner: str = "you", priority: int = 2,
+               due: str | None = None, related_finding_id: int | None = None, related_idea_id: int | None = None) -> dict:
+    """Add a next step. owner: 'you' (the person) or 'claude'; priority 1 high..3 low; due 'YYYY-MM-DD'."""
+    return svc().action_add(project, title, detail=detail, owner=owner, priority=priority, due=due,
+                            related_finding_id=related_finding_id, related_idea_id=related_idea_id)
+
+
+@mcp.tool()
+def action_update(action_id: int, status: str | None = None, title: str | None = None, detail: str | None = None,
+                  owner: str | None = None, priority: int | None = None, due: str | None = None) -> dict:
+    """Update an action: status todo|doing|done|dropped, text, owner, priority, due ('' clears the date)."""
+    return svc().action_update(action_id, status=status, title=title, detail=detail, owner=owner, priority=priority, due=due)
+
+
+@mcp.tool()
+def action_list(project: str, status: str = "open") -> dict:
+    """A project's actions. status: open (todo+doing) | todo | doing | done | dropped | all."""
+    return svc().action_list(project, status)
 
 
 @mcp.tool()

@@ -429,6 +429,9 @@ class Phase35Service:
         fields = {k: merged.get(k) for k in ("title", "problem_statement", "personas", "domain", "status",
                                               "maintenance_profile", "revenue_model", "build_effort", "demand_score",
                                               "feasibility_score", "notes_md", "project") if k in merged}
+        if "project" in fields and fields["project"]:  # keep the link to the project row, not only its name
+            pr = self.repo.project_row(fields["project"])
+            fields["project_id"] = pr["id"] if pr else None
         fields["total_score"] = self.idea_total(merged.get("demand_score"), merged.get("feasibility_score"),
                                                 merged.get("maintenance_profile"))
         new_id = self.repo.upsert_idea(idea_id, fields)

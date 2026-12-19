@@ -19,6 +19,8 @@ from .core.router import Router
 from .normalize import normalize_comment, normalize_post, normalize_subreddit, reddit_url
 from .sources.arctic import ArcticShift
 from .service_p35 import Phase35Service
+from .service_ws import WorkspaceService
+from .store.repo_ws import norm_sub
 from .sources.pullpush import PullPush
 from .store.repo import QueryRejected, Repo
 from .timeutil import iso, parse_when
@@ -26,7 +28,7 @@ from .timeutil import iso, parse_when
 DAY = 86400
 
 
-class HarvestService(Phase35Service):
+class HarvestService(Phase35Service, WorkspaceService):
     def __init__(
         self,
         settings: Settings | None = None,
@@ -448,20 +450,38 @@ class HarvestService(Phase35Service):
         }
 
     # =============================================================================== projects ==
-    def project_create(self, name: str, question: str | None = None) -> dict[str, Any]:
-        return self.repo.create_project(name, question)
+    def project_create(self, name: str, question: str | None = None, goal: str | None = None) -> dict[str, Any]:
+        existed = self.repo.project_row(name) is not None
+        p = self.repo.create_project(name, question)
+        if goal:
+            self.repo.update_project(p["id"], {"goal": goal})
+        if not existed:
+            self.repo.log(p["id"], "claude", "project created", goal or question)
+        return {**self.repo.project_row(p["id"]), "created": not existed}
 
     def project_add_items(self, project: str, items: list[dict[str, Any]], added_by: str = "claude") -> dict[str, Any]:
         for i in items:
             if i.get("kind") not in ("post", "comment", "subreddit") or not i.get("ref_id"):
                 return {"error": f"bad item {i!r}; need kind in post|comment|subreddit and ref_id"}
-        return {"added": self.repo.add_project_items(project, items, added_by)}
+        n = self.repo.add_project_items(project, items, added_by)
+        p = self.repo.project_row(project)
+        for i in items:  # a subreddit attached this way becomes a source (candidate) so the project remembers it
+            if i["kind"] == "subreddit" and p:
+                self.repo.upsert_project_subreddit(p["id"], norm_sub(str(i["ref_id"])), None, i.get("note"), None, added_by)
+        return {"added": n}
 
     def project_note(self, project: str, title: str, body_md: str) -> dict[str, Any]:
-        return {"note_id": self.repo.add_note(project, title, body_md)}
+        nid = self.repo.add_note(project, title, body_md)
+        p = self.repo.project_row(project)
+        if p:
+            self.repo.log(p["id"], "claude", "note saved", title)
+        return {"note_id": nid}
 
     def project_get(self, project: str) -> dict[str, Any]:
         return self.repo.project_detail(project) or {"error": f"no project {project!r}"}
 
     def project_list(self) -> dict[str, Any]:
-        return {"projects": self.repo.list_projects()}
+        rows = self.repo.projects_overview()
+        return {"projects": [{"id": r["id"], "name": r["name"], "goal": r["goal"], "status": r["status"],
+                              "sources": r["sources"], "findings": r["findings"], "open_actions": r["open_actions"],
+                              "ideas": r["ideas"], "updated": iso(r["updated_at"])} for r in rows]}

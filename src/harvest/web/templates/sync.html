@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block title %}Sync and health · reddit-harvest{% endblock %}
+{% block content %}<h1>Sync and health</h1>
+<div class="card"><div style="display:flex;gap:10px;align-items:center"><h3 style="margin:0">Watches</h3><form class="inline right" method="post" action="/sync/all">{{ m.csrf(csrf) }}<button>Sync all now</button></form></div>
+<table><tr><th>Watch</th><th>Subreddit</th><th>State</th><th>Last run</th><th>Next run</th><th class="num">New items</th></tr>
+{% for w in sync.watches %}<tr><td>{{ w.name }}</td><td>{{ w.subreddit or w.author }}</td><td>{{ 'on' if w.enabled else 'off' }}{% if w.due %} · due{% endif %}</td><td class="small">{{ w.last_run or 'never' }}<div class="muted">{{ w.last_status or '' }} {{ w.last_error or '' }}</div></td><td class="small">{{ w.next_run or '–' }}</td><td class="num">{{ w.new_items_total }}</td></tr>{% else %}<tr><td colspan="6" class="muted">No watches. Add one from a project's Sources tab.</td></tr>{% endfor %}</table>
+<p class="small muted" style="margin-bottom:0">Requests run when <code>harvest worker</code> (or <code>harvest sync</code>) is running.</p></div>
+<div class="split"><div class="card"><h3>Queue</h3>{% for r in sync.pending_requests %}<div class="small">#{{ r.id }} {{ r.kind }} {{ r.payload }}</div>{% else %}<p class="muted small">Nothing waiting.</p>{% endfor %}</div>
+<div class="card"><h3>Recent sync runs</h3>{% for r in sync.recent_runs %}<div class="small">{{ r.started_at }} · {{ r.watch }} · {{ r.status }} · {{ r.new_posts }} new · {{ r.requests }} requests{% if r.error %} · {{ r.error }}{% endif %}</div>{% else %}<p class="muted small">No runs yet.</p>{% endfor %}</div></div>
+<div class="card"><h3>Source health</h3><table class="small"><tr><th>Route</th><th>State</th><th>Failures</th><th>Last error</th></tr>
+{% for b in health.breakers %}<tr><td>{{ b.key }}</td><td>{{ b.state }}</td><td>{{ b.failures }}</td><td class="muted">{{ b.last_error or '' }}</td></tr>{% else %}<tr><td colspan="4" class="muted">No source calls yet.</td></tr>{% endfor %}</table></div>
+<div class="card"><h3>Recent fetches</h3><table class="small"><tr><th>When</th><th>Source</th><th>Kind</th><th>Status</th><th class="num">Items</th><th>Message</th></tr>
+{% for r in health.recent_fetches %}<tr><td>{{ r.ts }}</td><td>{{ r.source }}</td><td>{{ r.kind }}</td><td>{{ r.status }}</td><td class="num">{{ r.items }}</td><td class="muted">{{ (r.message or '')|snippet(80) }}</td></tr>{% endfor %}</table></div>
+{% endblock %}

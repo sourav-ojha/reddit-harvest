@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% block title %}{{ project.name }} · reddit-harvest{% endblock %}
+{% block content %}
+<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><h1>{{ project.name }}</h1>{{ m.badge(project.status) }}
+<form class="inline right" method="post" action="/p/{{ project.id }}/status">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ path }}">
+<select name="status">{% for s in ['active','paused','done'] %}<option {{ 'selected' if s == project.status }}>{{ s }}</option>{% endfor %}</select> <button>Set status</button></form></div>
+{% if project.goal %}<p class="muted" style="margin:2px 0">{{ project.goal }}</p>{% endif %}
+<div class="tabs">{% for key, label, n in [('overview','Overview',none),('sources','Sources',none),('posts','Posts',counts.posts),('findings','Findings and ideas',counts.findings),('actions','Actions',counts.open_actions),('log','Log and notes',none)] %}
+<a class="{{ 'on' if tab == key }}" href="/p/{{ project.id }}{{ '' if key == 'overview' else '/' ~ key }}">{{ label }}{% if n is not none %}<span class="n">{{ n }}</span>{% endif %}</a>{% endfor %}</div>
+{% block body %}{% endblock %}{% endblock %}

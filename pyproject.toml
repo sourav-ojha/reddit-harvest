@@ -1,7 +1,7 @@
 [project]
 name = "reddit-harvest"
 version = "0.1.0"
-description = "Local-first Reddit research store: archive sources, SQLite, MCP server for Claude, Datasette dashboard"
+description = "Local-first Reddit research store: archive sources, SQLite, MCP server for Claude, dashboard"
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.27",
@@ -9,6 +9,11 @@ dependencies = [
     "mcp>=1.2",
     "datasette>=0.65",
     "pyyaml>=6",
+    "starlette>=0.40",
+    "uvicorn>=0.30",
+    "jinja2>=3.1",
+    "markdown-it-py>=3",
+    "python-multipart>=0.0.9",
 ]
 
 [dependency-groups]

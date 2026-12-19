@@ -1,0 +1,5 @@
+{% extends "project_base.html" %}{% block body %}
+<div class="split"><div><h2 style="margin-top:0">Activity</h2><div class="card"><ul class="plain small">{% for e in activity %}<li><span class="muted">{{ e.ts|when }}</span> · {{ e.actor or '?' }} · {{ e.what }}{% if e.detail %} <span class="muted">— {{ e.detail }}</span>{% endif %}</li>{% else %}<li class="muted">Nothing yet.</li>{% endfor %}</ul></div></div>
+<div><h2 style="margin-top:0">Summary versions</h2>{% for s in summaries %}<details class="card" {{ 'open' if loop.first }}><summary>v{{ s.version }} · {{ s.created_at|when }} · {{ s.created_by }}</summary><div class="md small">{{ s.summary_md|md }}</div></details>{% else %}<div class="card muted small">No summaries yet.</div>{% endfor %}
+<h2>Notes</h2>{% for n in notes %}<details class="card"><summary>{{ n.title or 'Note' }} · {{ n.created_at|when }}</summary><div class="md small">{{ n.body_md|md }}</div></details>{% else %}<div class="card muted small">No notes.</div>{% endfor %}</div></div>
+{% endblock %}

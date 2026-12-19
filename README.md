@@ -17,7 +17,7 @@ Implementation notes and gotchas: [docs/BUILD-NOTES.md](docs/BUILD-NOTES.md).
 cd reddit-harvest
 uv sync
 uv run harvest init          # creates data/harvest.db
-uv run pytest                # 58 offline tests
+uv run pytest                # offline tests
 ```
 
 ## Use with Claude Code (MCP)
@@ -26,23 +26,38 @@ uv run pytest                # 58 offline tests
 claude mcp add reddit-harvest -- /ABSOLUTE/PATH/TO/reddit-harvest/.venv/bin/harvest mcp
 ```
 
-32 tools. Research: `find_subreddits`, `search_posts`, `get_post`, `fetch_comments`, `search_local`, `query_local`
-(read-only SQL), `project_*`, `source_status`. Classification (Claude is the classifier): `get_pending_requests`,
-`get_unclassified`, `mark_skipped`, `reset_prefilter_skips`, `save_classifications`, `get_classified`, `review_classification`, `define_taxonomy`, `list_taxonomies`,
-`complete_request`. Ideas: `idea_upsert`, `idea_link_evidence`, `idea_list`, `idea_get`. Sync: `watch_add/update/remove/list`,
-`sync_run`, `sync_status`. Set `HARVEST_DB=/path/to/harvest.db` to use another database.
+47 tools. **Start a session with `project_list` then `project_brief(project)`**: it returns the goal, latest summary,
+sources (core / candidate / rejected, with the reason and live yield), findings, open actions, ideas and next steps.
+- Research: `find_subreddits`, `search_posts`, `get_post`, `fetch_comments`, `search_local`, `query_local` (read-only SQL), `source_status`.
+- Project memory: `project_create/update/list/get/brief/next_steps`, `project_add_subreddits`, `project_sources`,
+  `project_set_summary`, `project_add_items`, `project_note`.
+- Insights (the valuable output): `save_insights` (takeaway + verified quote per item), `tag_items`, `list_tags`,
+  `finding_add/update/get` (a takeaway with support and counter evidence), `action_add/update/list`.
+- Classification (Claude is the classifier): `get_pending_requests`, `get_unclassified`, `mark_skipped`,
+  `reset_prefilter_skips`, `save_classifications`, `get_classified`, `review_classification`, `define_taxonomy`,
+  `list_taxonomies`, `complete_request`.
+- Ideas: `idea_upsert`, `idea_link_evidence`, `idea_list`, `idea_get`. Sync: `watch_add/update/remove/list`, `sync_run`, `sync_status`.
+
+Set `HARVEST_DB=/path/to/harvest.db` to use another database.
 
 ## Dashboard
 
 ```bash
-uv run harvest dashboard      # http://127.0.0.1:8001
+uv run harvest dashboard      # http://127.0.0.1:8001   (raw SQL browser at /raw)
 ```
 
-Read views: recent posts, full-text search, posts with stored comments, projects/notes, **Ideas board** (ranked, plus
-zero-maintenance A/B only), idea evidence, **classified pain points** (all / A-B only / by domain), inbox of unclassified
-posts, watches, sync runs, request queue, fetch log (errors first), stored windows.
-Write actions (Datasette writable queries, localhost only): queue a classification request for Claude, queue sync /
-fetch-comments, enable/disable/add a watch, review a label (confirm / reject), set idea status.
+- **Projects** home: cards with goal and summary, "needs attention" (failed syncs, overdue actions, queued requests,
+  findings to review), activity feed, new project.
+- **Project** pages: Overview (summary, key findings, open questions, next steps, "Queue for Claude" box), Sources (role
+  and reason per subreddit, live yield, add watch / sync now), Posts (filter by subreddit, tag, review state, text; takeaways
+  and tags inline), Findings and ideas (evidence with verified quotes, confirm / reject), Actions (board, add, due dates),
+  Log and notes (activity timeline, summary versions).
+- **Post** page: full text, comments, editable tags, Claude's takeaway, classification, findings that cite it.
+- Subreddits, Search, Sync and health. `uv run harvest dashboard-raw` runs the original Datasette dashboard on its own.
+
+Security: loopback only unless `--allow-remote`; Host header check, CSRF token on every write, strict CSP, no external
+scripts or fonts. Reddit text is always escaped; Claude's markdown is sanitised (no raw HTML, no images, http/https links only).
+Writes have no login, so do not expose it.
 
 ## Sync (no LLM needed)
 

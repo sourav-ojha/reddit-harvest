@@ -125,6 +125,28 @@ Run 2 (34 requests, 961 posts classified in total) showed the pre-filter had poo
   `--root`/`allow: {id: root}` on every write query (adds a login link each start); add it if you ever expose the dashboard
   beyond this machine or share the computer with other users.
 
+## v2 phases A and B: research workspace and dashboard (2026-12-19)
+Plan: [PLAN-v2-research-workspace.md](PLAN-v2-research-workspace.md).
+- **Migration 003** (additive): `projects` gains goal/status/summary/updated; new `project_subreddits` (role + why), `tags` +
+  `item_tags`, `item_insights`, `findings` + `finding_evidence`, `action_items`, `project_summaries`, `activity_log`;
+  `ideas.project_id`. Existing subreddit project_items become candidate sources. Deviation from the plan: per-item takeaways
+  live in their own table (`item_insights`) rather than as an `insight_v1` classification.
+- **Evidence is checked**: findings and insights may only cite items stored locally, and quotes are matched against the stored text
+  (`quote_verified`), so a hallucinated citation or quote is flagged instead of saved silently.
+- **15 new MCP tools** (47 total), `project_brief` being the resume call. `project_merge` exists in the service only (used once
+  to fold the three run projects into `micro-app-ideas`; not exposed to Claude).
+- **Backfill** (one-off, run against the real database after a backup): the three run projects became `micro-app-ideas` with 17
+  sources (1 core, 3 candidate, 13 rejected, each with a reason), 6 findings with evidence, 7 actions and summary v1. Roles are
+  my reading of the run notes; change them on the Sources tab if you disagree.
+- **Dashboard** is now Starlette + Jinja2 (no JavaScript framework, no CDN, no downloads) with Datasette mounted at `/raw`.
+  Security: Host check, CSRF cookie + form token + Origin check, strict CSP, escaped Reddit text, sanitised markdown, safe
+  redirect targets. Tests cover every route, the CSRF/Host/Origin refusals and the write actions.
+- Bugs found by tests while building: invalid due dates raised instead of returning an error; ideas created with a project
+  name had no `project_id` (so merges missed them); the markdown link renderer had the wrong signature, which would have crashed
+  any page whose summary contained a normal link.
+- Not built yet (plan phases C and D): trends charts, entity/competitor map, weekly digest, export, subreddit yield history,
+  a seeded-thread detector, comment-level insights.
+
 ## Known gaps
 - Classification of comments is supported by the schema (`item_kind='comment'`) but there is no comment batch tool yet.
 - Dashboard actions are plain forms (Datasette); a richer UI (stage B) would give bulk review, clusters and charts.

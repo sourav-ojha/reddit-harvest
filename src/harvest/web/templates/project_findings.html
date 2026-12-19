@@ -1,0 +1,19 @@
+{% extends "project_base.html" %}{% block body %}
+<div class="small" style="margin-bottom:10px">Show: <a href="?">all</a> · <a href="?status=new">to review</a> · <a href="?status=confirmed">confirmed</a> · <a href="?status=rejected">rejected</a></div>
+{% for f in findings %}<div class="card" id="f{{ f.id }}"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="badge b-{{ f.type }}">{{ f.type }}</span>{{ m.badge(f.status) }}<h3 style="margin:0">{{ f.title }}</h3>{{ m.conf(f.confidence) }}
+<form class="inline right" method="post" action="/finding/{{ f.id }}/status">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ path }}#f{{ f.id }}">
+{% for s in ['confirmed','rejected','new'] if s != f.status %}<button name="status" value="{{ s }}">{{ {'confirmed':'Confirm','rejected':'Reject','new':'Reopen'}[s] }}</button> {% endfor %}</form></div>
+{% if f.why_it_matters %}<p style="margin:8px 0"><b>Why it matters.</b> {{ f.why_it_matters }}</p>{% endif %}
+{% if f.body_md %}<div class="md small">{{ f.body_md|md }}</div>{% endif %}
+{% if f.tag_list %}<div style="margin-top:6px">{% for t in f.tag_list %}<span class="chip">{{ t }}</span>{% endfor %}</div>{% endif %}
+{% if f.evidence %}<details {{ 'open' if f.evidence|length <= 3 }}><summary>{{ f.support }} supporting · {{ f.counter }} counter evidence</summary>
+{% for e in f.evidence %}<div class="quote {{ 'ok' if e.quote_verified == 1 else ('no' if e.quote_verified == 0) }}"><span class="badge {{ 'b-risk' if e.stance == 'counter' else 'b-ok' }}">{{ e.stance }}</span>
+{% if e.quote %}<span class="body">“{{ e.quote }}”</span>{% endif %}
+<div class="small muted">{{ e.kind }} in r/{{ e.subreddit }}: <a href="/post/{{ e.post_id }}">{{ (e.title or '')|snippet(80) }}</a>{% if e.permalink %} · <a href="{{ e.permalink|reddit }}" target="_blank" rel="noopener noreferrer">Reddit</a>{% endif %}
+{% if e.quote_verified == 1 %} · quote verified in stored text{% elif e.quote_verified == 0 %} · quote NOT found verbatim{% endif %}</div></div>{% endfor %}</details>
+{% else %}<p class="small muted">No evidence attached.</p>{% endif %}</div>
+{% else %}<div class="card"><p class="muted">No findings here yet. Ask Claude to run an insight pass.</p></div>{% endfor %}
+<h2>Ideas</h2><div class="card" style="padding:4px 8px"><table><tr><th>Idea</th><th>Status</th><th>Profile</th><th class="num">Demand</th><th class="num">Feasibility</th><th class="num">Score</th></tr>
+{% for i in ideas %}<tr><td><a href="/idea/{{ i.id }}">{{ i.title }}</a></td><td>{{ m.badge(i.status) }}</td><td>{{ i.maintenance_profile or '–' }}</td><td class="num">{{ '%.0f'|format(i.demand_score) if i.demand_score is not none else '–' }}</td><td class="num">{{ '%.0f'|format(i.feasibility_score) if i.feasibility_score is not none else '–' }}</td><td class="num"><b>{{ '%.1f'|format(i.total_score) if i.total_score is not none else '–' }}</b></td></tr>{% else %}<tr><td colspan="6" class="muted">No ideas linked to this project.</td></tr>{% endfor %}</table></div>
+<p class="small muted">Profile A = static or client-side only, B = local or GitHub-distributed, C = light backend, D = needs a database and server. Score gates demand: demand^0.6 × (0.55 feasibility + 0.45 maintenance)^0.4.</p>
+{% endblock %}

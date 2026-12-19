@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block title %}Search · reddit-harvest{% endblock %}
+{% block content %}<h1>Search</h1><form class="row" method="get" action="/search"><label style="flex:1">Full-text search over stored {{ kind }}<input type="search" name="q" value="{{ q }}" autofocus></label>
+<label>In<select name="kind"><option value="posts" {{ 'selected' if kind == 'posts' }}>posts</option><option value="comments" {{ 'selected' if kind == 'comments' }}>comments</option></select></label><button class="primary">Search</button></form>
+{% if err %}<div class="notice" style="margin-top:12px">{{ err }}</div>{% endif %}
+{% if q %}<h2>{{ items|length }} result{{ 's' if items|length != 1 }}</h2><div class="card" style="padding:4px 8px"><table>
+{% for i in items %}<tr><td>{% if kind == 'posts' %}<a href="/post/{{ i.id }}">{{ i.title or '(no title)' }}</a><div class="small muted">r/{{ i.subreddit }} · {{ i.created }} · {{ i.score }} score · {{ i.num_comments }} comments</div>{% if i.snippet %}<div class="small body">{{ i.snippet|snippet(240) }}</div>{% endif %}
+{% else %}<a href="/post/{{ i.post_id }}">comment {{ i.id }}</a><div class="small muted">{{ i.author }} · score {{ i.score }}</div><div class="small body">{{ (i.body or '')|snippet(300) }}</div>{% endif %}</td></tr>{% else %}<tr><td class="muted">No matches.</td></tr>{% endfor %}</table></div>{% endif %}{% endblock %}

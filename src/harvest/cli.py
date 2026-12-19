@@ -136,9 +136,9 @@ def ideas_rescore() -> None:
 
 
 @app.command()
-def classified(taxonomy: str = "pain_point", limit: int = 20) -> None:
+def classified(taxonomy: str = "pain_point", limit: int = 20, project: str = "") -> None:
     """Classified items, best score first."""
-    _out(_svc().get_classified(taxonomy, limit=limit))
+    _out(_svc().get_classified(None if project else taxonomy, limit=limit, project=project or None))
 
 
 @app.command()

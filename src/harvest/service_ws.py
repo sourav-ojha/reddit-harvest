@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
+from . import classify
 from .normalize import reddit_url
 from .store.repo_ws import norm_sub, norm_tag
 from .timeutil import iso, parse_when
@@ -46,13 +47,21 @@ class WorkspaceService:
 
     # ============================================================================== projects ==
     def project_update(self, project: str, goal: str | None = None, status: str | None = None,
-                       question: str | None = None, actor: str = "claude") -> dict[str, Any]:
+                       question: str | None = None, actor: str = "claude", default_taxonomy: str | None = None,
+                       method_md: str | None = None) -> dict[str, Any]:
         p, err = self._project(project)
         if err:
             return err
         if status and status not in ("active", "paused", "done"):
             return {"error": "status must be active | paused | done"}
-        fields = {k: v for k, v in (("goal", goal), ("status", status), ("question", question)) if v is not None}
+        if default_taxonomy is not None and default_taxonomy != "" and not self.repo.get_taxonomy(default_taxonomy):
+            return {"error": f"unknown taxonomy {default_taxonomy!r}",
+                    "known": sorted({t["name"] for t in self.repo.list_taxonomies()}),
+                    "hint": "create it first with define_taxonomy"}
+        fields = {k: v for k, v in (("goal", goal), ("status", status), ("question", question),
+                                    ("method_md", method_md)) if v is not None}
+        if default_taxonomy is not None:  # "" clears the binding
+            fields["default_taxonomy"] = default_taxonomy or None
         self.repo.update_project(p["id"], fields)
         if fields:
             self.repo.log(p["id"], actor, "project updated", ", ".join(fields))
@@ -417,6 +426,7 @@ class WorkspaceService:
         return {
             "project": {"name": p["name"], "goal": p["goal"], "question": p["question"], "status": p["status"],
                        "updated": iso(p["updated_at"]), "last_reviewed": iso(p["last_reviewed_at"])},
+            "method": self._method_view(p),
             "summary": ({"version": summ["version"], "written": iso(summ["created_at"]), "text": summ["summary_md"],
                          "key_findings": summ["key_findings"], "open_questions": summ["open_questions"]} if summ else None),
             "counts": counts,
@@ -433,6 +443,18 @@ class WorkspaceService:
                                 for a in self.repo.activity(pid, 8)],
         }
 
+    def _method_view(self, p: dict[str, Any]) -> dict[str, Any]:
+        """How this project is researched: its taxonomy (labels + positive field) and written method."""
+        t = self.repo.project_taxonomy(p["id"])
+        if not t:
+            return {"taxonomy": None, "method_md": p.get("method_md"),
+                    "hint": "no default taxonomy: define_taxonomy(...) then project_update(project, default_taxonomy=...)"}
+        import json as _json
+        sch = _json.loads(t["schema_json"])
+        return {"taxonomy": {"name": t["name"], "version": t["version"], "positive_field": sch.get("positive_field"),
+                             "prefilter": classify.resolve_prefilter(sch)["mode"]},
+                "method_md": p.get("method_md"), "stats": self.repo.classification_stats(t["id"])}
+
     def project_next_steps(self, project: str) -> dict[str, Any]:
         p, err = self._project(project)
         if err:
@@ -446,6 +468,9 @@ class WorkspaceService:
         now = self._now()
         steps: list[str] = []
         live = [s for s in sources if s["role"] != "rejected"]
+        if not p.get("default_taxonomy"):
+            steps.append("No taxonomy set: define_taxonomy(...) then project_update(project, default_taxonomy=...) so "
+                         "classification tools and stats know this project's method.")
         if not live:
             steps.append("No sources yet: find_subreddits for candidates, then project_add_subreddits with role and why.")
         stale = [s["subreddit"] for s in live if s["role"] == "core" and s["newest"] and
@@ -458,7 +483,8 @@ class WorkspaceService:
         failing = [s["subreddit"] for s in live if s["last_sync"] and s["watch"] and s["watch_enabled"] is False]
         if failing:
             steps.append(f"Disabled watches: {', '.join(failing)}.")
-        backlog = self.repo.subreddit_backlog([s["subreddit"] for s in live if s["role"] != "candidate"])
+        _t = self.repo.project_taxonomy(p["id"])
+        backlog = self.repo.subreddit_backlog([s["subreddit"] for s in live if s["role"] != "candidate"], _t["id"] if _t else None)
         if backlog:
             top = sorted(backlog.items(), key=lambda kv: -kv[1])[:3]
             steps.append("Unreviewed posts (get_unclassified): " + ", ".join(f"r/{k} {v}" for k, v in top) + ".")

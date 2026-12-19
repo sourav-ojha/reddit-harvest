@@ -47,21 +47,53 @@ class Phase35Service:
     def _tax(self, name: str) -> dict[str, Any] | None:
         return self.repo.get_taxonomy(name)
 
+    def _resolve_tax(self, taxonomy: str | None, project: str | None = None
+                     ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str | None]:
+        """Pick the taxonomy: explicit name > the project's default_taxonomy > (compat) 'pain_point' with a note.
+        Returns (taxonomy, error, note)."""
+        note = None
+        if taxonomy is None:
+            if project is not None:
+                p = self.repo.project_row(project)
+                if not p:
+                    return None, {"error": f"no project {project!r}"}, None
+                taxonomy = p.get("default_taxonomy")
+                if not taxonomy:
+                    return None, {"error": f"project {p['name']!r} has no default_taxonomy: pass taxonomy=, or set it "
+                                           "with project_update(project, default_taxonomy=...)",
+                                  "known": [t["name"] for t in self.repo.list_taxonomies()]}, None
+            else:
+                taxonomy = "pain_point"
+                note = "no project or taxonomy given: defaulted to 'pain_point'. Pass project= or taxonomy=."
+        tax = self.repo.get_taxonomy(taxonomy)
+        if not tax:
+            return None, {"error": f"unknown taxonomy {taxonomy!r}",
+                          "known": sorted({t["name"] for t in self.repo.list_taxonomies()})}, None
+        return tax, None, note
+
     # ========================================================================= classification ==
     def get_unclassified(
-        self, taxonomy: str = "pain_point", subreddit: str | None = None, after: Any = None, before: Any = None,
-        min_comments: int = 0, min_score: int | None = None, prefilter: str = "signals", limit: int = 20,
-        max_chars: int = 800, include_rubric: bool | None = None, skip_noise: bool = True, auto_skip: bool = False,
+        self, taxonomy: str | None = None, subreddit: str | None = None, after: Any = None, before: Any = None,
+        min_comments: int = 0, min_score: int | None = None, prefilter: str | None = None, limit: int = 20,
+        max_chars: int = 800, include_rubric: bool | None = None, skip_noise: bool | None = None, auto_skip: bool = False,
+        project: str | None = None,
     ) -> dict[str, Any]:
         """Next batch to label. prefilter: 'signals' (must contain problem/tool-seeking phrases), 'signals_or_engaged'
         (phrases OR real engagement), 'none'. skip_noise drops solicitation/self-promo titles. auto_skip records every
         filtered-out post as a negative so it is not rescanned. include_rubric=None sends the rubric once per server
         session (it is ~1.5k tokens)."""
-        tax = self._tax(taxonomy)
-        if not tax:
-            return {"error": f"unknown taxonomy {taxonomy!r}", "known": [t["name"] for t in self.repo.list_taxonomies()]}
-        if prefilter not in ("signals", "signals_or_engaged", "none"):
+        tax, err, tnote = self._resolve_tax(taxonomy, project)
+        if err:
+            return err
+        cfg = classify.resolve_prefilter(tax["schema"])
+        prefilter = prefilter if prefilter is not None else cfg["mode"]
+        if prefilter not in classify.PREFILTER_MODES:
             return {"error": "prefilter must be signals | signals_or_engaged | none"}
+        skip_noise = cfg["skip_noise"] if skip_noise is None else skip_noise
+        phrases = cfg["phrases"]
+        pf_note = None
+        if prefilter != "none" and not phrases:
+            prefilter, pf_note = "none", f"taxonomy {tax['name']!r} defines no prefilter phrases: ran with prefilter='none'"
         now = self._now()
         limit = max(1, min(limit, 50))
         a, b = parse_when(after, None, now), parse_when(before, None, now)
@@ -76,7 +108,7 @@ class Phase35Service:
             offset += chunk
             for r in rows:
                 scanned += 1
-                hits = classify.signal_hits(f"{r['title']}\n{r['selftext'] or ''}")
+                hits = classify.phrase_hits(f"{r['title']}\n{r['selftext'] or ''}", phrases)
                 if prefilter != "none":
                     flags = classify.noise_flags(r["title"], r["selftext"]) if skip_noise else []
                     if flags:
@@ -84,7 +116,7 @@ class Phase35Service:
                         to_skip.append((r["id"], f"noise:{flags[0]}"))
                         continue
                     engaged = (r["score"] or 0) >= 5 and (r["num_comments"] or 0) >= 5
-                    passes = classify.passes_signals(f"{r['title']}\n{r['selftext'] or ''}")
+                    passes = classify.passes_phrases(f"{r['title']}\n{r['selftext'] or ''}", phrases)
                     if not passes and not (prefilter == "signals_or_engaged" and engaged):
                         n_nosignal += 1
                         if (r["num_comments"] or 0) >= classify.HELD_BACK_MIN_COMMENTS:
@@ -115,10 +147,15 @@ class Phase35Service:
             "scanned": scanned,
             "filtered_out": {"noise_solicitation_or_promo": n_noise, "no_signal": n_nosignal, "auto_skipped": auto_skipped,
                              "held_back_busy_threads": n_held},
+            "prefilter_used": {"mode": prefilter, "skip_noise": skip_noise},
             "unclassified_total": self.repo.count_unclassified_posts(tax["id"], subreddit),
             "how_to_save": "call save_classifications(taxonomy, results=[{item_id, labels, rationale, score?}]); "
                            "call mark_skipped(taxonomy, item_ids, reason) for items that are plain noise",
         }
+        if tnote:
+            out["taxonomy_note"] = tnote
+        if pf_note:
+            out["prefilter_note"] = pf_note
         if send_rubric:
             out["rubric"] = tax["rubric_md"]
             out["label_schema"] = classify.schema_summary(tax["schema"])
@@ -149,29 +186,30 @@ class Phase35Service:
             n += res == "saved"
         return n
 
-    def reset_prefilter_skips(self, taxonomy: str = "pain_point", subreddit: str | None = None,
-                              min_comments: int | None = None) -> dict[str, Any]:
+    def reset_prefilter_skips(self, taxonomy: str | None = None, subreddit: str | None = None,
+                              min_comments: int | None = None, project: str | None = None) -> dict[str, Any]:
         """Undo auto_skip: posts the pre-filter skipped become unclassified again. Labels from Claude or a human stay."""
-        tax = self._tax(taxonomy)
-        if not tax:
-            return {"error": f"unknown taxonomy {taxonomy!r}"}
+        tax, err, tnote = self._resolve_tax(taxonomy, project)
+        if err:
+            return err
         return {"reset": self.repo.reset_prefilter_skips(tax["id"], subreddit, min_comments)}
 
-    def mark_skipped(self, taxonomy: str, item_ids: list[str], reason: str = "noise", item_kind: str = "post") -> dict[str, Any]:
+    def mark_skipped(self, taxonomy: str | None, item_ids: list[str], reason: str = "noise", item_kind: str = "post",
+                     project: str | None = None) -> dict[str, Any]:
         """Bulk-reject plain noise as negatives without writing a full label set per item."""
-        tax = self._tax(taxonomy)
-        if not tax:
-            return {"error": f"unknown taxonomy {taxonomy!r}"}
+        tax, err, tnote = self._resolve_tax(taxonomy, project)
+        if err:
+            return err
         ids = [str(i) for i in item_ids][:500]
         known = self.repo.existing_post_ids(ids) if item_kind == "post" else set(ids)
         n = self._record_skips(tax, [(i, reason) for i in ids if i in known], by="claude-skip", item_kind=item_kind)
         return {"skipped": n, "unknown_ids": [i for i in ids if i not in known][:10]}
 
-    def save_classifications(self, taxonomy: str, results: list[dict[str, Any]], by: str = "claude",
-                             item_kind: str = "post") -> dict[str, Any]:
-        tax = self._tax(taxonomy)
-        if not tax:
-            return {"error": f"unknown taxonomy {taxonomy!r}"}
+    def save_classifications(self, taxonomy: str | None, results: list[dict[str, Any]], by: str = "claude",
+                             item_kind: str = "post", project: str | None = None) -> dict[str, Any]:
+        tax, err, tnote = self._resolve_tax(taxonomy, project)
+        if err:
+            return err
         schema = tax["schema"]
         pos_field = schema.get("positive_field")
         known = self.repo.existing_post_ids([str(r.get("item_id")) for r in results]) if item_kind == "post" else set()
@@ -186,8 +224,8 @@ class Phase35Service:
                 rejected.append({"item_id": item_id, "problems": problems})
                 continue
             score = r.get("score")
-            if score is None and taxonomy == "pain_point":
-                score = classify.default_pain_score(labels)
+            if score is None:
+                score = classify.score_for(schema, labels)
             is_pos = int(bool(labels.get(pos_field))) if pos_field else None
             res = self.repo.upsert_classification(
                 tax["id"], item_kind, item_id, labels, is_pos, score, r.get("rationale"), by
@@ -197,19 +235,21 @@ class Phase35Service:
             else:
                 skipped.append({"item_id": item_id, "reason": res})
         out: dict[str, Any] = {"saved": saved, "rejected": rejected, "skipped": skipped}
+        if tnote:
+            out["taxonomy_note"] = tnote
         out["stats"] = self.repo.classification_stats(tax["id"])
         if rejected:
             out["hint"] = "fix the problems listed and resend only the rejected items"
         return out
 
     def get_classified(
-        self, taxonomy: str = "pain_point", positive_only: bool = True, min_score: float | None = None,
+        self, taxonomy: str | None = None, positive_only: bool = True, min_score: float | None = None,
         review_status: list[str] | None = None, labels: dict[str, Any] | None = None, subreddit: str | None = None,
-        limit: int = 25, offset: int = 0,
+        limit: int = 25, offset: int = 0, project: str | None = None,
     ) -> dict[str, Any]:
-        tax = self._tax(taxonomy)
-        if not tax:
-            return {"error": f"unknown taxonomy {taxonomy!r}"}
+        tax, err, tnote = self._resolve_tax(taxonomy, project)
+        if err:
+            return err
         filters = {k: (v if isinstance(v, list) else [v]) for k, v in (labels or {}).items()}
         try:
             rows = self.repo.query_classified(
@@ -224,11 +264,11 @@ class Phase35Service:
         return {"taxonomy": {"name": tax["name"], "version": tax["version"]}, "count": len(rows), "items": rows,
                 "stats": self.repo.classification_stats(tax["id"])}
 
-    def review_classification(self, taxonomy: str, item_id: str, status: str, labels: dict[str, Any] | None = None,
-                              note: str | None = None, item_kind: str = "post") -> dict[str, Any]:
-        tax = self._tax(taxonomy)
-        if not tax:
-            return {"error": f"unknown taxonomy {taxonomy!r}"}
+    def review_classification(self, taxonomy: str | None, item_id: str, status: str, labels: dict[str, Any] | None = None,
+                              note: str | None = None, item_kind: str = "post", project: str | None = None) -> dict[str, Any]:
+        tax, err, tnote = self._resolve_tax(taxonomy, project)
+        if err:
+            return err
         if status not in ("confirmed", "rejected", "overridden", "auto"):
             return {"error": "status must be confirmed | rejected | overridden | auto"}
         if labels is not None:

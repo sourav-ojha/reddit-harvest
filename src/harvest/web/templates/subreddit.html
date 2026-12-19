@@ -7,8 +7,8 @@
 <div class="grid g4" style="margin:16px 0">
 <div class="stat"><b>{{ '{:,}'.format(d.stats.posts or 0) }}</b><span>posts stored</span></div>
 <div class="stat"><b>{{ ((d.stats.removed or 0) / d.stats.posts)|pct if d.stats.posts else '–' }}</b><span>removed or deleted</span></div>
-<div class="stat"><b>{{ d.classified.reviewed or 0 }}</b><span>reviewed by Claude</span></div>
-<div class="stat"><b>{{ d.classified.positives or 0 }}{% if d.signal is not none %} <span class="muted" style="font-size:14px">{{ d.signal|pct }}</span>{% endif %}</b><span>pain points</span></div></div>
+<div class="stat"><b>{{ d.classified.reviewed or 0 }}</b><span>reviewed{% if taxonomy %} ({{ taxonomy }}){% endif %}</span></div>
+<div class="stat"><b>{{ d.classified.positives if d.classified.positives is not none else '–' }}{% if d.signal is not none %} <span class="muted" style="font-size:14px">{{ d.signal|pct }}</span>{% endif %}</b><span>pain points</span></div></div>
 <p class="small muted">Stored range: {{ d.stats.oldest|day if d.stats.oldest else '–' }} to {{ d.stats.newest|day if d.stats.newest else '–' }}.{% if d.watch %} Watch <b>{{ d.watch.name }}</b> is {{ 'on' if d.watch.enabled else 'off' }}.{% endif %}</p>
 <div class="main2">
 <div>

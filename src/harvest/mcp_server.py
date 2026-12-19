@@ -33,8 +33,11 @@ PROJECTS ARE THE MEMORY (read this first)
 - Starting or resuming work: project_list, then project_brief(project). It returns the goal, latest summary, sources
   (core / candidate / rejected with the reason and live yield), findings, open actions, ideas and concrete next_steps.
   Continue from there; never rediscover sources the brief already lists. Rejected sources keep their reason: do not retry them.
-- New project: project_create(name, goal), then project_add_subreddits(role + why for every source you considered,
-  including the ones you reject, with the reason).
+- New project: project_create(name, goal, default_taxonomy, method_md), then project_add_subreddits(role + why for
+  every source you considered, including the ones you reject, with the reason). Each project has its OWN research method:
+  define_taxonomy for the labels that fit its goal (pain points, adoption signals, sentiment, ...), bind it with
+  default_taxonomy, and describe the approach in method_md. project_brief.method shows both; pass project= to the
+  classification tools and they follow it. Labels and stats of different taxonomies never mix.
 - Research output is NOT just labels. After classifying, run an insight pass and SAVE it:
   * save_insights: per important post/comment a one-line takeaway (the "so what"), an exact quote, worth_acting_on, tags.
   * tag_items / list_tags: short lower-case tags; call list_tags first and reuse existing ones.
@@ -46,7 +49,8 @@ PROJECTS ARE THE MEMORY (read this first)
 
 CLASSIFICATION (you are the classifier; the app has no LLM key)
 - get_pending_requests first: the owner may have queued work from the dashboard (kind 'classify'). Finish with complete_request.
-- get_unclassified(taxonomy) returns a small batch + the rubric + label schema. Label every item per the rubric, then
+- get_unclassified(project=...) returns a small batch + the rubric + label schema. The pre-filter and default score come
+  from the taxonomy (a taxonomy without a prefilter sees every post); pain_point keeps its phrase pre-filter. Label every item per the rubric, then
   save_classifications. Items rejected for schema problems come back with reasons: fix and resend only those.
   Human-reviewed labels are never overwritten. Use mark_skipped for obvious noise and auto_skip=true to stop
   rescanning posts the pre-filter rejects. Prefer a triage pass over many items, then read comments (fetch_comments)
@@ -150,10 +154,13 @@ def query_local(sql: str, max_rows: int = 200) -> dict:
 
 
 @mcp.tool()
-def project_create(name: str, question: str | None = None, goal: str | None = None) -> dict:
+def project_create(name: str, question: str | None = None, goal: str | None = None,
+                   default_taxonomy: str | None = None, method_md: str | None = None) -> dict:
     """Create (or fetch) a research project. question = what we want to learn; goal = the outcome the owner wants
-    (e.g. 'find niche micro-app ideas with near-zero maintenance'). Then add sources with project_add_subreddits."""
-    return svc().project_create(name, question, goal)
+    (e.g. 'find niche micro-app ideas with near-zero maintenance'). default_taxonomy = the label scheme this project
+    uses (define_taxonomy first; omitted = legacy 'pain_point'); method_md = how you will research it. Then add
+    sources with project_add_subreddits."""
+    return svc().project_create(name, question, goal, default_taxonomy, method_md)
 
 
 @mcp.tool()
@@ -195,9 +202,12 @@ def project_next_steps(project: str) -> dict:
 
 
 @mcp.tool()
-def project_update(project: str, goal: str | None = None, status: str | None = None, question: str | None = None) -> dict:
-    """Change a project's goal, question or status (active | paused | done)."""
-    return svc().project_update(project, goal=goal, status=status, question=question)
+def project_update(project: str, goal: str | None = None, status: str | None = None, question: str | None = None,
+                   default_taxonomy: str | None = None, method_md: str | None = None) -> dict:
+    """Change a project's goal, question, status (active | paused | done), default_taxonomy (its label scheme; '' clears
+    it) or method_md (how this project is researched). Stats and classification tools follow default_taxonomy."""
+    return svc().project_update(project, goal=goal, status=status, question=question,
+                                default_taxonomy=default_taxonomy, method_md=method_md)
 
 
 @mcp.tool()
@@ -368,55 +378,60 @@ def define_taxonomy(name: str, rubric_md: str, schema: dict) -> dict:
 
 @mcp.tool()
 def get_unclassified(
-    taxonomy: str = "pain_point", subreddit: str | None = None, after: str | None = None, before: str | None = None,
-    min_comments: int = 0, min_score: int | None = None, prefilter: str = "signals", limit: int = 20, max_chars: int = 800,
-    include_rubric: bool | None = None, skip_noise: bool = True, auto_skip: bool = False,
+    project: str | None = None, taxonomy: str | None = None, subreddit: str | None = None, after: str | None = None,
+    before: str | None = None, min_comments: int = 0, min_score: int | None = None, prefilter: str | None = None,
+    limit: int = 20, max_chars: int = 800, include_rubric: bool | None = None, skip_noise: bool | None = None,
+    auto_skip: bool = False,
 ) -> dict:
-    """Next batch of stored posts to classify. prefilter: 'signals' = only posts containing problem/tool-seeking
+    """Next batch of stored posts to classify. Pass project= (uses its default_taxonomy) or taxonomy=. prefilter and
+    skip_noise default to what the TAXONOMY configures (see response.prefilter_used); pass them to override. prefilter: 'signals' = only posts containing problem/tool-seeking
     phrases; 'signals_or_engaged' = those plus well-engaged posts; 'none' = everything. skip_noise drops
     'what should I build?' threads and self-promo. auto_skip=true marks pre-filter rejects as 'skipped, not looked at' (not as negatives; reset_prefilter_skips undoes
     it) so the next call does not rescan them; busy threads (>=15 comments) are never auto-skipped. The rubric+schema (~1.5k tokens) is sent once per session unless include_rubric=true.
     Removed/deleted posts are never returned. limit <= 50."""
     return _wrap(svc().get_unclassified(taxonomy, subreddit, after, before, min_comments, min_score, prefilter, limit,
-                                        max_chars, include_rubric, skip_noise, auto_skip))
+                                        max_chars, include_rubric, skip_noise, auto_skip, project=project))
 
 
 @mcp.tool()
-def reset_prefilter_skips(taxonomy: str = "pain_point", subreddit: str | None = None, min_comments: int | None = None) -> dict:
+def reset_prefilter_skips(project: str | None = None, taxonomy: str | None = None, subreddit: str | None = None,
+                          min_comments: int | None = None) -> dict:
     """Undo auto_skip: posts the automatic pre-filter skipped become unclassified again (optionally only one subreddit,
     or only threads with >= min_comments comments). Labels you or the owner saved are never touched."""
-    return _wrap(svc().reset_prefilter_skips(taxonomy, subreddit, min_comments))
+    return _wrap(svc().reset_prefilter_skips(taxonomy, subreddit, min_comments, project=project))
 
 
 @mcp.tool()
-def mark_skipped(taxonomy: str, item_ids: list[str], reason: str = "noise") -> dict:
+def mark_skipped(item_ids: list[str], project: str | None = None, taxonomy: str | None = None, reason: str = "noise") -> dict:
     """Bulk-reject posts as negatives (no label set needed), e.g. memes, news, off-topic. Up to 500 ids. Human-reviewed
     labels are never overwritten."""
-    return _wrap(svc().mark_skipped(taxonomy, item_ids, reason))
+    return _wrap(svc().mark_skipped(taxonomy, item_ids, reason, project=project))
 
 
 @mcp.tool()
-def save_classifications(taxonomy: str, results: list[dict]) -> dict:
+def save_classifications(results: list[dict], project: str | None = None, taxonomy: str | None = None) -> dict:
     """Save labels. results: [{item_id, labels:{...per schema}, rationale?: short text with evidence quotes, score?: 0-100}].
     Invalid items are rejected with reasons (nothing partial is stored for them)."""
-    return svc().save_classifications(taxonomy, results)
+    return svc().save_classifications(taxonomy, results, project=project)
 
 
 @mcp.tool()
 def get_classified(
-    taxonomy: str = "pain_point", positive_only: bool = True, min_score: float | None = None,
+    project: str | None = None, taxonomy: str | None = None, positive_only: bool = True, min_score: float | None = None,
     review_status: list[str] | None = None, labels: dict | None = None, subreddit: str | None = None,
     limit: int = 25, offset: int = 0,
 ) -> dict:
     """Read classified items, best score first. labels filters on label fields, e.g. {"maintenance_profile": ["A","B"],
     "wtp_signal": ["explicit"]}. review_status: any of auto|confirmed|rejected|overridden."""
-    return _wrap(svc().get_classified(taxonomy, positive_only, min_score, review_status, labels, subreddit, limit, offset))
+    return _wrap(svc().get_classified(taxonomy, positive_only, min_score, review_status, labels, subreddit, limit, offset,
+                                      project=project))
 
 
 @mcp.tool()
-def review_classification(taxonomy: str, item_id: str, status: str, labels: dict | None = None, note: str | None = None) -> dict:
+def review_classification(item_id: str, status: str, project: str | None = None, taxonomy: str | None = None,
+                          labels: dict | None = None, note: str | None = None) -> dict:
     """Record a human decision: status confirmed|rejected|auto, or pass corrected labels (becomes 'overridden')."""
-    return svc().review_classification(taxonomy, item_id, status, labels, note)
+    return svc().review_classification(taxonomy, item_id, status, labels, note, project=project)
 
 
 # ------------------------------------------------------------------------------------ ideas ----

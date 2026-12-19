@@ -12,8 +12,15 @@ DOMAINS = ["finance", "ops_admin", "ecommerce", "education", "health", "dev_tool
 SOLUTIONS = ["client_side_web", "browser_extension", "cli_script", "automation", "local_app", "saas_backend",
              "mobile_app", "other"]
 
+BUILTIN_PAIN_PHRASES = "builtin:pain_point"
+PAIN_POINT_PREFILTER = {"mode": "signals", "skip_noise": True, "phrases": BUILTIN_PAIN_PHRASES}
+PREFILTER_MODES = ("none", "signals", "signals_or_engaged")
+SCORING_KEYS = ("pain_point_v1",)
+
 PAIN_POINT_SCHEMA: dict[str, Any] = {
     "positive_field": "is_pain_point",
+    "prefilter": PAIN_POINT_PREFILTER,
+    "scoring": "pain_point_v1",
     "required_if_positive": ["pain_summary", "persona", "domain", "intensity", "solution_type",
                              "maintenance_profile", "confidence"],
     "fields": {
@@ -88,7 +95,12 @@ def upgrade_pain_point(rubric_md: str, schema: dict[str, Any]) -> tuple[str, dic
     if RUBRIC_ADDENDUM.strip()[:30] not in rubric_md:
         rubric_md = rubric_md.rstrip("\n") + "\n" + RUBRIC_ADDENDUM
         changed = True
-    return rubric_md, {**schema, "fields": fields}, changed
+    out = {**schema, "fields": fields}
+    for key, val in (("prefilter", PAIN_POINT_PREFILTER), ("scoring", "pain_point_v1")):
+        if key not in out:  # v3: the taxonomy owns its pre-filter and scoring (previously keyed on the name)
+            out[key] = val
+            changed = True
+    return rubric_md, out, changed
 
 
 # Titles that ask other people for ideas (the post itself is not a problem statement) / advertise a product.
@@ -145,6 +157,39 @@ def passes_signals(text: str) -> bool:
 def signal_hits(text: str) -> list[str]:
     t = text.lower()
     return [s for s in SIGNALS if s in t]
+
+
+def resolve_prefilter(schema: dict[str, Any]) -> dict[str, Any]:
+    """Effective pre-filter config of a taxonomy. Missing = no pre-filter and no noise skipping (safe for any domain)."""
+    pf = schema.get("prefilter") or {}
+    return {"mode": pf.get("mode", "none"), "skip_noise": bool(pf.get("skip_noise", False)),
+            "phrases": pf.get("phrases")}
+
+
+def passes_phrases(text: str, phrases: Any) -> bool:
+    """'builtin:pain_point' -> the pain-point rule; a list -> any phrase present; None -> everything passes."""
+    if phrases == BUILTIN_PAIN_PHRASES:
+        return passes_signals(text)
+    if isinstance(phrases, list) and phrases:
+        t = text.lower()
+        return any(str(p).lower() in t for p in phrases)
+    return True
+
+
+def phrase_hits(text: str, phrases: Any) -> list[str]:
+    if phrases == BUILTIN_PAIN_PHRASES:
+        return signal_hits(text)
+    if isinstance(phrases, list):
+        t = text.lower()
+        return [str(p) for p in phrases if str(p).lower() in t]
+    return []
+
+
+def score_for(schema: dict[str, Any], labels: dict[str, Any]) -> float | None:
+    """Default score chosen by the taxonomy's `scoring` key (not its name). None = Claude must pass `score`."""
+    if schema.get("scoring") == "pain_point_v1":
+        return default_pain_score(labels)
+    return None
 
 
 def default_pain_score(labels: dict[str, Any]) -> float:
@@ -226,6 +271,21 @@ def validate_schema_definition(schema: dict[str, Any]) -> list[str]:
     for r in schema.get("required_if_positive", []):
         if r not in schema["fields"]:
             errs.append(f"required_if_positive: unknown field {r}")
+    pf = schema.get("prefilter")
+    if pf is not None:
+        if not isinstance(pf, dict):
+            errs.append("prefilter must be an object {mode, skip_noise, phrases}")
+        else:
+            if pf.get("mode", "none") not in PREFILTER_MODES:
+                errs.append(f"prefilter.mode must be one of {list(PREFILTER_MODES)}")
+            ph = pf.get("phrases")
+            if ph is not None and ph != BUILTIN_PAIN_PHRASES and not (
+                    isinstance(ph, list) and ph and all(isinstance(x, str) and x.strip() for x in ph)):
+                errs.append(f"prefilter.phrases must be a non-empty list of strings or {BUILTIN_PAIN_PHRASES!r}")
+            if pf.get("mode") in ("signals", "signals_or_engaged") and not ph:
+                errs.append("prefilter.mode 'signals' needs prefilter.phrases")
+    if schema.get("scoring") is not None and schema["scoring"] not in SCORING_KEYS:
+        errs.append(f"scoring must be null or one of {list(SCORING_KEYS)}")
     return errs
 
 
@@ -237,5 +297,8 @@ def schema_summary(schema: dict[str, Any]) -> dict[str, Any]:
         if spec.get("desc"):
             d["desc"] = spec["desc"]
         out[name] = d
+    pf = resolve_prefilter(schema)
     return {"fields": out, "positive_field": schema.get("positive_field"),
-            "required_if_positive": schema.get("required_if_positive", [])}
+            "required_if_positive": schema.get("required_if_positive", []),
+            "prefilter": {"mode": pf["mode"], "skip_noise": pf["skip_noise"]},
+            "default_score": "computed by the app" if schema.get("scoring") else "none: pass score (0-100) per item"}

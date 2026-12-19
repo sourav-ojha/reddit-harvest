@@ -5,11 +5,12 @@
 <label class="field search"><span>Name contains</span><input type="search" name="q" value="{{ needle }}" placeholder="etsy"></label>
 {% call m.field('Used in a project') %}<select name="used">{% for v, l in [('all','any'),('used','used'),('unused','not used')] %}<option value="{{ v }}" {{ 'selected' if v == used }}>{{ l }}</option>{% endfor %}</select>{% endcall %}
 {% call m.field('Sort by') %}<select name="sort">{% for v, l in [('posts','most posts'),('signal','best signal'),('newest','newest post'),('name','name')] %}<option value="{{ v }}" {{ 'selected' if v == sort }}>{{ l }}</option>{% endfor %}</select>{% endcall %}
+{% call m.field('Count labels from') %}<select name="taxonomy"><option value="">any taxonomy (positives hidden)</option>{% for t in taxonomies %}<option value="{{ t }}" {{ 'selected' if t == taxonomy }}>{{ t }}</option>{% endfor %}</select>{% endcall %}
 <button class="primary">Apply</button></form>
-<div class="card flush"><table><tr><th>Subreddit</th><th class="num">Posts</th><th class="num">Removed</th><th class="num">Reviewed</th><th class="num">Pain points</th><th>Newest</th><th>Used by</th></tr>
+<div class="card flush"><table><tr><th>Subreddit</th><th class="num">Posts</th><th class="num">Removed</th><th class="num">Reviewed</th><th class="num">Positives</th><th>Newest</th><th>Used by</th></tr>
 {% for r in subs %}<tr class="hov"><td><a href="/r/{{ r.name }}"><b>r/{{ r.display }}</b></a>{% if r.subscribers %}<div class="small muted">{{ '{:,}'.format(r.subscribers) }} members</div>{% endif %}</td>
 <td class="num">{{ '{:,}'.format(r.posts) }}</td><td class="num">{{ r.removed_ratio|pct }}</td><td class="num">{{ r.reviewed }}</td>
-<td class="num">{{ r.positives }}{% if r.signal is not none %} <span class="muted small">({{ r.signal|pct }})</span>{% endif %}</td><td class="nw small muted">{{ r.newest|ago(now) if r.newest else '–' }}</td>
+<td class="num">{{ r.positives if r.positives is not none else '–' }}{% if r.signal is not none %} <span class="muted small">({{ r.signal|pct }})</span>{% endif %}</td><td class="nw small muted">{{ r.newest|ago(now) if r.newest else '–' }}</td>
 <td class="small">{% if r.used_by %}{% for u in r.used_by.split(', ') %}<span class="chip">{{ u }}</span>{% endfor %}{% else %}<span class="faint">not used</span>{% endif %}</td></tr>
 {% else %}<tr><td colspan="7" class="empty">No subreddits match.</td></tr>{% endfor %}</table></div>
 {% endblock %}

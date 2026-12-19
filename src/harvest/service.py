@@ -451,14 +451,25 @@ class HarvestService(Phase35Service, WorkspaceService, InsightsService):
         }
 
     # =============================================================================== projects ==
-    def project_create(self, name: str, question: str | None = None, goal: str | None = None) -> dict[str, Any]:
+    def project_create(self, name: str, question: str | None = None, goal: str | None = None,
+                       default_taxonomy: str | None = None, method_md: str | None = None) -> dict[str, Any]:
+        if default_taxonomy and not self.repo.get_taxonomy(default_taxonomy):
+            return {"error": f"unknown taxonomy {default_taxonomy!r}",
+                    "known": sorted({t["name"] for t in self.repo.list_taxonomies()}),
+                    "hint": "create it first with define_taxonomy"}
         existed = self.repo.project_row(name) is not None
         p = self.repo.create_project(name, question)
-        if goal:
-            self.repo.update_project(p["id"], {"goal": goal})
+        note = None
+        if not existed and not default_taxonomy and self.repo.get_taxonomy("pain_point"):
+            default_taxonomy = "pain_point"   # legacy default so a bare project_create keeps working
+            note = ("default_taxonomy set to 'pain_point' (legacy default). For another research method: "
+                    "define_taxonomy(...) then project_update(project, default_taxonomy=...)")
+        extra = {k: v for k, v in (("goal", goal), ("default_taxonomy", default_taxonomy), ("method_md", method_md)) if v}
+        if extra:
+            self.repo.update_project(p["id"], extra)
         if not existed:
             self.repo.log(p["id"], "claude", "project created", goal or question)
-        return {**self.repo.project_row(p["id"]), "created": not existed}
+        return {**self.repo.project_row(p["id"]), "created": not existed, **({"note": note} if note else {})}
 
     def project_add_items(self, project: str, items: list[dict[str, Any]], added_by: str = "claude") -> dict[str, Any]:
         for i in items:

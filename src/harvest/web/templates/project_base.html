@@ -5,10 +5,13 @@
   <div class="title">
     <div class="gap"><h1>{{ project.name }}</h1>{{ m.badge(project.status) }}</div>
     {% if project.goal %}<p class="goal">{{ project.goal }}</p>{% else %}<p class="goal faint">No goal written yet.</p>{% endif %}
-    <details class="edit"><summary>Edit goal</summary><div class="box">
+    <p class="small muted" style="margin:6px 0 0">Taxonomy: <b>{{ project.default_taxonomy or 'none set' }}</b>{% if project.method_md %} · method written{% endif %}</p>
+    <details class="edit"><summary>Edit goal and method</summary><div class="box">
       <form class="form-stack" method="post" action="/p/{{ project.id }}/edit">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ path }}">
         {% call m.field('What is this project trying to find out?') %}<textarea name="goal" maxlength="600" rows="3">{{ project.goal or '' }}</textarea>{% endcall %}
-        <div class="gap"><button class="primary">Save goal</button></div></form></div></details>
+        {% call m.field('Label scheme (taxonomy) used for this project') %}<select name="default_taxonomy"><option value="">none</option>{% for t in taxonomies %}<option value="{{ t }}" {{ 'selected' if t == project.default_taxonomy }}>{{ t }}</option>{% endfor %}</select>{% endcall %}
+        {% call m.field('Method: how is this project researched?') %}<textarea name="method_md" maxlength="8000" rows="6">{{ project.method_md or '' }}</textarea>{% endcall %}
+        <div class="gap"><button class="primary">Save</button></div></form></div></details>
   </div>
   <div class="gap">
     <form class="inline" method="post" action="/p/{{ project.id }}/status">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ path }}">

@@ -166,6 +166,29 @@ Plan: [PLAN-v2-research-workspace.md](PLAN-v2-research-workspace.md).
 - Still not built: seeded-thread detection inside `get_unclassified`, recall audit of auto-skipped posts, label spot-check
   queue, clustering of similar pain points, comment-level insights, scheduled playbooks, non-Reddit sources.
 
+## v3: projects own their method (A1-A3, 2026-12-19)
+Implements `docs/PLAN-v3-generic-projects.md` (decisions: compat fallback with note; current taxonomy version only; custom phrases
+allowed; global pages hide positives unless a taxonomy is chosen).
+- **Migration 005**: `projects.default_taxonomy` and `projects.method_md` (nullable, additive). Existing projects were backfilled
+  with `pain_point`; a bare `project_create` also defaults to it and says so in the reply.
+- **Taxonomy resolution** (`Phase35Service._resolve_tax`): explicit `taxonomy` > `project`'s default > `pain_point` with a
+  `taxonomy_note`. The classification MCP tools take `project=`; `mark_skipped`, `save_classifications` and
+  `review_classification` now put `taxonomy`/`project` after their required arguments (call them by name).
+- **Stats scoped by taxonomy** (current version id): project counts/sources/posts, backlog, trends, digest, CSV, subreddit
+  explorer. `subreddit_backlog` uses the same rule as `unclassified_posts`, so the dashboard and `unclassified_total` agree
+  (before, it also counted `[removed]` bodies). Global pages show distinct reviewed posts and hide positives unless `?taxonomy=`.
+  A taxonomy with no `positive_field` shows reviewed counts and "-" signal.
+- **Taxonomy owns pre-filter and scoring** via optional schema keys `prefilter {mode, skip_noise, phrases}` and `scoring`.
+  No config = no pre-filter, no noise skipping, no default score. `pain_point` was upgraded in place (no version bump) to
+  `signals` + `skip_noise` + `builtin:pain_point` + `pain_point_v1`, so its behaviour is unchanged. `get_unclassified` reports
+  `prefilter_used`; explicit `prefilter`/`skip_noise` still override.
+- **Dashboard**: the project header edit form sets taxonomy and method; subreddit pages have a "count labels from" selector.
+- **Verified on the real database** (copy first, then live): micro-app-ideas brief counts identical before/after
+  (1424 posts, 110 reviewed, 28 positives, 355 unreviewed). Acceptance test: a second project (`dev-tools`, taxonomy
+  `tool_signal`) sharing a subreddit has independent stats and keeps "Show HN" posts. 16 new tests in `tests/test_generic_projects.py`.
+- Not done (deferred by the plan): platform column and namespaced ids, widening finding/entity kinds, neutral UI wording
+  ("pain points" labels and `pain_score` names remain), retiring `project_items`.
+
 ## Known gaps
 - Classification of comments is supported by the schema (`item_kind='comment'`) but there is no comment batch tool yet.
 - Dashboard has no drag-and-drop (idea stage is a dropdown) and no clustering view; charts are static SVG without zoom.

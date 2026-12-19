@@ -34,12 +34,24 @@ class WorkspaceRepo:
         r = self.conn.execute("SELECT * FROM projects WHERE name=?", (str(project),)).fetchone()
         return dict(r) if r else None
 
+    def _tid(self, pid: int) -> int:
+        """Current-version id of the project's taxonomy; -1 (matches nothing) when it has none."""
+        t = self.project_taxonomy(pid)
+        return t["id"] if t else -1
+
+    def project_taxonomy(self, pid: int) -> dict[str, Any] | None:
+        """Latest version of the project's default taxonomy, or None when the project has none."""
+        r = self.conn.execute(
+            "SELECT t.id, t.name, t.version, t.schema_json FROM projects p JOIN taxonomies t ON t.name=p.default_taxonomy "
+            "WHERE p.id=? ORDER BY t.version DESC LIMIT 1", (pid,)).fetchone()
+        return dict(r) if r else None
+
     def touch_project(self, pid: int) -> None:
         with self.conn:
             self.conn.execute("UPDATE projects SET updated_at=? WHERE id=?", (int(time.time()), pid))
 
     def update_project(self, pid: int, fields: dict[str, Any]) -> None:
-        allowed = {"goal", "status", "question", "last_reviewed_at"}
+        allowed = {"goal", "status", "question", "last_reviewed_at", "default_taxonomy", "method_md"}
         sets = {k: v for k, v in fields.items() if k in allowed}
         if not sets:
             return
@@ -142,14 +154,14 @@ class WorkspaceRepo:
             "           SUM(is_removed) removed FROM posts GROUP BY subreddit_lc) a ON a.subreddit_lc = s.subreddit "
             "LEFT JOIN (SELECT p.subreddit_lc, COUNT(*) reviewed, SUM(COALESCE(cl.is_positive, 0)) positives "
             "           FROM classifications cl JOIN posts p ON cl.item_kind='post' AND p.id = cl.item_id "
-            "           WHERE cl.classified_by IS NOT 'prefilter' "
+            "           WHERE cl.classified_by IS NOT 'prefilter' AND cl.taxonomy_id = ? "
             "           GROUP BY p.subreddit_lc) c ON c.subreddit_lc = s.subreddit "
             "LEFT JOIN (SELECT subreddit, MIN(name) name, MAX(enabled) enabled, MAX(last_run_at) last_run_at, "
             "           MAX(last_status) last_status FROM watches WHERE subreddit IS NOT NULL "
             "           GROUP BY lower(subreddit)) w ON lower(w.subreddit) = s.subreddit "
             "WHERE s.project_id=? ORDER BY CASE s.role WHEN 'core' THEN 0 WHEN 'candidate' THEN 1 ELSE 2 END, "
             "COALESCE(a.posts,0) DESC",
-            (pid,),
+            (self._tid(pid), pid),
         )
         out = []
         for r in rows:
@@ -160,15 +172,18 @@ class WorkspaceRepo:
             out.append(d)
         return out
 
-    def subreddit_backlog(self, subs: list[str]) -> dict[str, int]:
-        """Posts per subreddit with no (non-prefilter) classification yet and a usable body."""
-        if not subs:
+    def subreddit_backlog(self, subs: list[str], taxonomy_id: int | None = None) -> dict[str, int]:
+        """Posts per subreddit still unclassified under this taxonomy: the same rule as unclassified_posts, so the
+        dashboard and get_unclassified agree. No taxonomy -> empty (nothing can be 'unreviewed')."""
+        if not subs or taxonomy_id is None:
             return {}
         ph = ",".join("?" for _ in subs)
         rows = self.conn.execute(
-            f"SELECT p.subreddit_lc s, COUNT(*) n FROM posts p WHERE p.subreddit_lc IN ({ph}) AND p.is_removed=0 AND NOT EXISTS "
-            "(SELECT 1 FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id) GROUP BY p.subreddit_lc",
-            subs,
+            f"SELECT p.subreddit_lc s, COUNT(*) n FROM posts p WHERE p.subreddit_lc IN ({ph}) AND p.is_removed=0 "
+            "AND COALESCE(p.selftext,'') NOT IN ('[removed]', '[deleted]') AND NOT EXISTS "
+            "(SELECT 1 FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.taxonomy_id=?) "
+            "GROUP BY p.subreddit_lc",
+            [*subs, taxonomy_id],
         )
         return {r["s"]: r["n"] for r in rows}
 
@@ -424,7 +439,7 @@ class WorkspaceRepo:
                       q: str | None = None, sort: str = "recent", limit: int = 50, offset: int = 0) -> dict[str, Any]:
         """Posts from the project's non-rejected sources, with review state, insight and tags."""
         where = ["p.subreddit_lc IN (SELECT subreddit FROM project_subreddits WHERE project_id=:pid AND role!='rejected')"]
-        args: dict[str, Any] = {"pid": pid}
+        args: dict[str, Any] = {"pid": pid, "tid": self._tid(pid)}
         if subreddit:
             where.append("p.subreddit_lc=:sub")
             args["sub"] = norm_sub(subreddit)
@@ -435,9 +450,10 @@ class WorkspaceRepo:
         if q:
             where.append("p.rowid IN (SELECT rowid FROM posts_fts WHERE posts_fts MATCH :q)")
             args["q"] = q
-        reviewed = "EXISTS (SELECT 1 FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.classified_by IS NOT 'prefilter')"
+        reviewed = ("EXISTS (SELECT 1 FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id "
+                    "AND c.taxonomy_id=:tid AND c.classified_by IS NOT 'prefilter')")
         if label == "positive":
-            where.append("EXISTS (SELECT 1 FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.is_positive=1)")
+            where.append("EXISTS (SELECT 1 FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.taxonomy_id=:tid AND c.is_positive=1)")
         elif label == "reviewed":
             where.append(reviewed)
         elif label == "unreviewed":
@@ -447,12 +463,12 @@ class WorkspaceRepo:
         elif label == "actionable":
             where.append("EXISTS (SELECT 1 FROM item_insights ii WHERE ii.item_kind='post' AND ii.item_id=p.id AND ii.worth_acting_on=1 AND ii.project_id IN (0,:pid))")
         order = {"recent": "p.created_utc DESC", "comments": "COALESCE(p.num_comments,0) DESC", "score": "COALESCE(p.score,0) DESC",
-                 "signal": "COALESCE((SELECT MAX(c.score) FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.is_positive=1),-1) DESC, p.created_utc DESC"}.get(sort, "p.created_utc DESC")
+                 "signal": "COALESCE((SELECT MAX(c.score) FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.taxonomy_id=:tid AND c.is_positive=1),-1) DESC, p.created_utc DESC"}.get(sort, "p.created_utc DESC")
         total = self.conn.execute(f"SELECT COUNT(*) FROM posts p WHERE {' AND '.join(where)}", args).fetchone()[0]
         rows = self.conn.execute(
             "SELECT p.id, p.subreddit, p.title, p.score, p.num_comments, p.created_utc, p.permalink, p.is_removed, "
             "p.comments_stored, "
-            "(SELECT MAX(c.score) FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.is_positive=1) AS pain_score, "
+            "(SELECT MAX(c.score) FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.taxonomy_id=:tid AND c.is_positive=1) AS pain_score, "
             f"{reviewed} AS reviewed, "
             "(SELECT ii.takeaway FROM item_insights ii WHERE ii.item_kind='post' AND ii.item_id=p.id AND ii.project_id IN (0,:pid) "
             " ORDER BY ii.project_id DESC LIMIT 1) AS takeaway, "
@@ -471,15 +487,17 @@ class WorkspaceRepo:
 
     def project_counts(self, pid: int) -> dict[str, int]:
         subs = "SELECT subreddit FROM project_subreddits WHERE project_id=? AND role!='rejected'"
+        tid = self._tid(pid)
         q = lambda s, *a: self.conn.execute(s, a).fetchone()[0]  # noqa: E731
         return {
             "posts": q(f"SELECT COUNT(*) FROM posts WHERE subreddit_lc IN ({subs})", pid),
             "reviewed": q(f"SELECT COUNT(*) FROM classifications c JOIN posts p ON c.item_kind='post' AND p.id=c.item_id "
-                          f"WHERE c.classified_by IS NOT 'prefilter' AND p.subreddit_lc IN ({subs})", pid),
+                          f"WHERE c.taxonomy_id=? AND c.classified_by IS NOT 'prefilter' AND p.subreddit_lc IN ({subs})", tid, pid),
             "positives": q(f"SELECT COUNT(*) FROM classifications c JOIN posts p ON c.item_kind='post' AND p.id=c.item_id "
-                           f"WHERE c.is_positive=1 AND p.subreddit_lc IN ({subs})", pid),
-            "unreviewed": q(f"SELECT COUNT(*) FROM posts p WHERE p.is_removed=0 AND p.subreddit_lc IN ({subs}) AND NOT EXISTS "
-                            "(SELECT 1 FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id)", pid),
+                           f"WHERE c.taxonomy_id=? AND c.is_positive=1 AND p.subreddit_lc IN ({subs})", tid, pid),
+            "unreviewed": q(f"SELECT COUNT(*) FROM posts p WHERE p.is_removed=0 AND COALESCE(p.selftext,'') NOT IN ('[removed]','[deleted]') "
+                            f"AND p.subreddit_lc IN ({subs}) AND NOT EXISTS (SELECT 1 FROM classifications c "
+                            "WHERE c.item_kind='post' AND c.item_id=p.id AND c.taxonomy_id=?)", pid, tid) if tid != -1 else 0,
             "findings": q("SELECT COUNT(*) FROM findings WHERE project_id=? AND status!='rejected'", pid),
             "findings_new": q("SELECT COUNT(*) FROM findings WHERE project_id=? AND status='new'", pid),
             "open_actions": q("SELECT COUNT(*) FROM action_items WHERE project_id=? AND status IN ('todo','doing')", pid),

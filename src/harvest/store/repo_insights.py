@@ -174,21 +174,27 @@ class InsightsRepo:
         return {"findings": [dict(r) for r in fs], "ideas": [dict(r) for r in ids]}
 
     # ---- subreddit explorer -------------------------------------------------------------------
-    def subreddit_list(self) -> list[dict[str, Any]]:
+    def subreddit_list(self, tid: int | None = None) -> list[dict[str, Any]]:
+        """tid=None: reviewed = distinct posts labelled under any taxonomy, positives hidden (the meaning of 'positive'
+        differs per taxonomy). With tid: both counted under that taxonomy only."""
+        flt = " AND c.taxonomy_id=?" if tid is not None else ""
+        rev = "COUNT(*)" if tid is not None else "COUNT(DISTINCT c.item_id)"
+        pos = ("(SELECT COUNT(*) FROM classifications c JOIN posts q ON c.item_kind='post' AND q.id=c.item_id "
+               "  WHERE q.subreddit_lc=p.subreddit_lc AND c.is_positive=1" + flt + ")") if tid is not None else "NULL"
         rows = self.conn.execute(
             "SELECT p.subreddit_lc AS name, MIN(p.subreddit) AS display, COUNT(*) AS posts, SUM(p.is_removed) AS removed, "
             "MAX(p.created_utc) AS newest, MIN(p.created_utc) AS oldest, "
             "(SELECT t.subscribers FROM subreddits t WHERE t.name_lc=p.subreddit_lc) AS subscribers, "
-            "(SELECT COUNT(*) FROM classifications c JOIN posts q ON c.item_kind='post' AND q.id=c.item_id "
-            "  WHERE q.subreddit_lc=p.subreddit_lc AND c.classified_by IS NOT 'prefilter') AS reviewed, "
-            "(SELECT COUNT(*) FROM classifications c JOIN posts q ON c.item_kind='post' AND q.id=c.item_id "
-            "  WHERE q.subreddit_lc=p.subreddit_lc AND c.is_positive=1) AS positives, "
+            f"(SELECT {rev} FROM classifications c JOIN posts q ON c.item_kind='post' AND q.id=c.item_id "
+            f"  WHERE q.subreddit_lc=p.subreddit_lc AND c.classified_by IS NOT 'prefilter'{flt}) AS reviewed, "
+            f"{pos} AS positives, "
             "(SELECT GROUP_CONCAT(pr.name || ':' || ps.role, ', ') FROM project_subreddits ps JOIN projects pr ON pr.id=ps.project_id "
             "  WHERE ps.subreddit=p.subreddit_lc) AS used_by "
-            "FROM posts p WHERE p.subreddit_lc IS NOT NULL GROUP BY p.subreddit_lc ORDER BY posts DESC")
+            "FROM posts p WHERE p.subreddit_lc IS NOT NULL GROUP BY p.subreddit_lc ORDER BY posts DESC",
+            [tid, tid] if tid is not None else [])
         return [dict(r) for r in rows]
 
-    def subreddit_detail(self, name: str) -> dict[str, Any] | None:
+    def subreddit_detail(self, name: str, tid: int | None = None) -> dict[str, Any] | None:
         name = norm_sub(name)
         stats = self.conn.execute(
             "SELECT COUNT(*) AS posts, SUM(is_removed) AS removed, MAX(created_utc) AS newest, MIN(created_utc) AS oldest, "
@@ -196,22 +202,30 @@ class InsightsRepo:
         meta = self.conn.execute("SELECT * FROM subreddits WHERE name_lc=?", (name,)).fetchone()
         if not stats["posts"] and not meta:
             return None
-        cls = self.conn.execute(
-            "SELECT COUNT(*) AS reviewed, SUM(COALESCE(c.is_positive,0)) AS positives FROM classifications c "
-            "JOIN posts p ON c.item_kind='post' AND p.id=c.item_id WHERE p.subreddit_lc=? AND c.classified_by IS NOT 'prefilter'", (name,)).fetchone()
+        if tid is None:  # any taxonomy: distinct posts reviewed, 'positive' has no single meaning
+            cls = self.conn.execute(
+                "SELECT COUNT(DISTINCT c.item_id) AS reviewed, NULL AS positives FROM classifications c "
+                "JOIN posts p ON c.item_kind='post' AND p.id=c.item_id WHERE p.subreddit_lc=? AND c.classified_by IS NOT 'prefilter'",
+                (name,)).fetchone()
+        else:
+            cls = self.conn.execute(
+                "SELECT COUNT(*) AS reviewed, SUM(COALESCE(c.is_positive,0)) AS positives FROM classifications c "
+                "JOIN posts p ON c.item_kind='post' AND p.id=c.item_id WHERE p.subreddit_lc=? AND c.taxonomy_id=? "
+                "AND c.classified_by IS NOT 'prefilter'", (name, tid)).fetchone()
         used = self.conn.execute(
             "SELECT pr.id, pr.name, ps.role, ps.why FROM project_subreddits ps JOIN projects pr ON pr.id=ps.project_id WHERE ps.subreddit=?", (name,))
         watch = self.conn.execute("SELECT * FROM watches WHERE lower(subreddit)=? ORDER BY id LIMIT 1", (name,)).fetchone()
         return {"name": name, "stats": dict(stats), "meta": dict(meta) if meta else None, "classified": dict(cls),
                 "projects": [dict(r) for r in used], "watch": dict(watch) if watch else None}
 
-    def subreddit_top_posts(self, name: str, positives_only: bool = False, limit: int = 8) -> list[dict[str, Any]]:
-        extra = "AND EXISTS (SELECT 1 FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.is_positive=1)" if positives_only else ""
+    def subreddit_top_posts(self, name: str, positives_only: bool = False, limit: int = 8, tid: int | None = None) -> list[dict[str, Any]]:
+        tid = -1 if tid is None else tid   # no taxonomy chosen: no label-based ranking
+        extra = "AND EXISTS (SELECT 1 FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.taxonomy_id=:tid AND c.is_positive=1)" if positives_only else ""
         rows = self.conn.execute(
             "SELECT p.id, p.title, p.score, p.num_comments, p.created_utc, p.is_removed, "
-            "(SELECT MAX(c.score) FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.is_positive=1) AS pain_score "
-            f"FROM posts p WHERE p.subreddit_lc=? {extra} ORDER BY COALESCE(p.num_comments,0) DESC, COALESCE(p.score,0) DESC LIMIT ?",
-            (norm_sub(name), limit))
+            "(SELECT MAX(c.score) FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.taxonomy_id=:tid AND c.is_positive=1) AS pain_score "
+            f"FROM posts p WHERE p.subreddit_lc=:name {extra} ORDER BY COALESCE(p.num_comments,0) DESC, COALESCE(p.score,0) DESC LIMIT :limit",
+            {"name": norm_sub(name), "limit": limit, "tid": tid})
         return [dict(r) for r in rows]
 
     # ---- trends and digest --------------------------------------------------------------------
@@ -226,22 +240,22 @@ class InsightsRepo:
         with self.conn:
             return self.conn.execute("DELETE FROM finding_evidence WHERE finding_id=? AND kind=? AND ref_id=?", (fid, kind, ref)).rowcount
 
-    def daily_counts(self, subs: list[str], after: int, before: int) -> list[dict[str, Any]]:
+    def daily_counts(self, subs: list[str], after: int, before: int, tid: int = -1) -> list[dict[str, Any]]:
         ph, args = self._subs_clause(subs)
         rows = self.conn.execute(
             f"SELECT (p.created_utc/{DAY})*{DAY} AS day, COUNT(*) AS posts, "
-            "SUM(EXISTS (SELECT 1 FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.is_positive=1)) AS positives "
+            "SUM(EXISTS (SELECT 1 FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.taxonomy_id=? AND c.is_positive=1)) AS positives "
             f"FROM posts p WHERE p.subreddit_lc IN ({ph}) AND p.created_utc>=? AND p.created_utc<? GROUP BY day ORDER BY day",
-            [*args, after, before])
+            [tid, *args, after, before])
         return [dict(r) for r in rows]
 
-    def weekly_source_signal(self, subs: list[str], after: int, before: int) -> list[dict[str, Any]]:
+    def weekly_source_signal(self, subs: list[str], after: int, before: int, tid: int = -1) -> list[dict[str, Any]]:
         ph, args = self._subs_clause(subs)
         rows = self.conn.execute(
             f"SELECT p.subreddit_lc AS sub, (p.created_utc/{7 * DAY})*{7 * DAY} AS week, COUNT(*) AS reviewed, "
             "SUM(COALESCE(c.is_positive,0)) AS positives FROM classifications c JOIN posts p ON c.item_kind='post' AND p.id=c.item_id "
-            f"WHERE c.classified_by IS NOT 'prefilter' AND p.subreddit_lc IN ({ph}) AND p.created_utc>=? AND p.created_utc<? "
-            "GROUP BY sub, week ORDER BY sub, week", [*args, after, before])
+            f"WHERE c.taxonomy_id=? AND c.classified_by IS NOT 'prefilter' AND p.subreddit_lc IN ({ph}) AND p.created_utc>=? AND p.created_utc<? "
+            "GROUP BY sub, week ORDER BY sub, week", [tid, *args, after, before])
         return [dict(r) for r in rows]
 
     def post_texts(self, subs: list[str], after: int, before: int, limit: int = 6000) -> list[tuple[str, str]]:
@@ -260,20 +274,21 @@ class InsightsRepo:
             "GROUP BY t2.id ORDER BY COUNT(*) DESC LIMIT ?) GROUP BY t.name, week ORDER BY t.name, week", (pid, after, before, pid, top))
         return [dict(r) for r in rows]
 
-    def digest_posts(self, subs: list[str], after: int, before: int, limit: int = 8) -> dict[str, Any]:
+    def digest_posts(self, subs: list[str], after: int, before: int, limit: int = 8, tid: int = -1) -> dict[str, Any]:
         ph, args = self._subs_clause(subs)
         per_sub = self.conn.execute(
             f"SELECT p.subreddit_lc AS sub, COUNT(*) AS posts, SUM(p.is_removed) AS removed FROM posts p WHERE p.subreddit_lc IN ({ph}) "
             "AND p.created_utc>=? AND p.created_utc<? GROUP BY sub ORDER BY posts DESC", [*args, after, before])
         top = self.conn.execute(
             "SELECT p.id, p.subreddit, p.title, p.score, p.num_comments, p.created_utc, "
-            "(SELECT MAX(c.score) FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.is_positive=1) AS pain_score, "
+            "(SELECT MAX(c.score) FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.taxonomy_id=? AND c.is_positive=1) AS pain_score, "
             "(SELECT ii.takeaway FROM item_insights ii WHERE ii.item_kind='post' AND ii.item_id=p.id LIMIT 1) AS takeaway "
             f"FROM posts p WHERE p.subreddit_lc IN ({ph}) AND p.created_utc>=? AND p.created_utc<? AND p.is_removed=0 "
-            "ORDER BY (pain_score IS NULL), pain_score DESC, COALESCE(p.num_comments,0) DESC LIMIT ?", [*args, after, before, limit])
+            "ORDER BY (pain_score IS NULL), pain_score DESC, COALESCE(p.num_comments,0) DESC LIMIT ?", [tid, *args, after, before, limit])
         unrev = self.conn.execute(
             f"SELECT COUNT(*) FROM posts p WHERE p.subreddit_lc IN ({ph}) AND p.created_utc>=? AND p.created_utc<? AND p.is_removed=0 "
-            "AND NOT EXISTS (SELECT 1 FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id)", [*args, after, before]).fetchone()[0]
+            "AND NOT EXISTS (SELECT 1 FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.taxonomy_id=?)",
+            [*args, after, before, tid]).fetchone()[0] if tid != -1 else 0
         return {"per_sub": [dict(r) for r in per_sub], "top": [dict(r) for r in top], "unreviewed": unrev}
 
     def findings_since(self, pid: int, ts: int) -> list[dict[str, Any]]:
@@ -289,10 +304,10 @@ class InsightsRepo:
     def export_posts(self, pid: int, limit: int = 20000) -> list[dict[str, Any]]:
         rows = self.conn.execute(
             "SELECT p.id, p.subreddit, p.title, p.created_utc, p.score, p.num_comments, p.permalink, p.is_removed, "
-            "(SELECT MAX(c.score) FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.is_positive=1) AS pain_score, "
+            "(SELECT MAX(c.score) FROM classifications c WHERE c.item_kind='post' AND c.item_id=p.id AND c.taxonomy_id=:tid AND c.is_positive=1) AS pain_score, "
             "(SELECT ii.takeaway FROM item_insights ii WHERE ii.item_kind='post' AND ii.item_id=p.id AND ii.project_id IN (0,:pid) ORDER BY ii.project_id DESC LIMIT 1) AS takeaway, "
             "(SELECT GROUP_CONCAT(t.name, ' ') FROM item_tags it JOIN tags t ON t.id=it.tag_id WHERE it.item_kind='post' AND it.item_id=p.id AND it.project_id IN (0,:pid)) AS tags "
-            f"FROM posts p WHERE {_POS} ORDER BY p.created_utc DESC LIMIT :limit", {"pid": pid, "limit": limit})
+            f"FROM posts p WHERE {_POS} ORDER BY p.created_utc DESC LIMIT :limit", {"pid": pid, "limit": limit, "tid": self._tid(pid)})
         return [dict(r) for r in rows]
 
     def thread_stats(self, post_id: str) -> dict[str, Any] | None:

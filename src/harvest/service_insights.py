@@ -160,9 +160,10 @@ class InsightsService:
 
     def trends(self, pid: int, days: int = 60) -> dict[str, Any]:
         subs = self._live_subs(pid)
+        tid = self.repo._tid(pid)
         anchor = self._anchor(subs) if subs else self._now()
         start = anchor - days * DAY
-        daily = {d["day"]: d for d in self.repo.daily_counts(subs, start, anchor + DAY)}
+        daily = {d["day"]: d for d in self.repo.daily_counts(subs, start, anchor + DAY, tid)}
         series = []
         d0 = (start // DAY) * DAY
         for i in range(days + 1):
@@ -170,7 +171,7 @@ class InsightsService:
             r = daily.get(day, {})
             series.append({"day": day, "posts": r.get("posts", 0), "positives": r.get("positives") or 0})
         weekly = {}
-        for r in self.repo.weekly_source_signal(subs, start, anchor + DAY):
+        for r in self.repo.weekly_source_signal(subs, start, anchor + DAY, tid):
             weekly.setdefault(r["sub"], []).append(r)
         tagw: dict[str, list[dict[str, Any]]] = {}
         for r in self.repo.tag_weekly(pid, start, anchor + DAY):
@@ -189,7 +190,7 @@ class InsightsService:
         subs = self._live_subs(pid)
         anchor = self._anchor(subs) if subs else self._now()
         after = anchor - days * DAY
-        dp = self.repo.digest_posts(subs, after, anchor + 1) if subs else {"per_sub": [], "top": [], "unreviewed": 0}
+        dp = self.repo.digest_posts(subs, after, anchor + 1, tid=self.repo._tid(pid)) if subs else {"per_sub": [], "top": [], "unreviewed": 0}
         now = self._now()
         acts = self.repo.actions_changed_since(pid, now - days * DAY)
         open_actions = self.repo.project_actions(pid, "open")

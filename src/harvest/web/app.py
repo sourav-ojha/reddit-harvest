@@ -51,6 +51,8 @@ def build_app(svc: HarvestService, allowed_hosts: set[str], datasette_app: Any |
 
     # ------------------------------------------------------------------------------ helpers --
     def render(request: Request, name: str, status_code: int = 200, **ctx: Any) -> Response:
+        if "project" in ctx and "taxonomies" not in ctx:   # project pages carry the method form (taxonomy + method)
+            ctx["taxonomies"] = sorted({t["name"] for t in repo.list_taxonomies()})
         ctx.update(csrf=security.csrf_token(request), flash=FLASH.get(request.query_params.get("m", "")),
                    path=request.url.path, now=svc._now(),
                    request_uri=request.url.path + ("?" + request.url.query if request.url.query else ""))
@@ -101,7 +103,7 @@ def build_app(svc: HarvestService, allowed_hosts: set[str], datasette_app: Any |
         counts = repo.project_counts(pid)
         sources = repo.project_sources(pid)
         summ = repo.latest_summary(pid)
-        backlog = repo.subreddit_backlog([s["subreddit"] for s in sources if s["role"] != "rejected"])
+        backlog = repo.subreddit_backlog([s["subreddit"] for s in sources if s["role"] != "rejected"], (repo.project_taxonomy(pid) or {}).get("id"))
         steps = svc._next_steps(p, counts, [svc._source_view(s) for s in sources], summ)
         return render(request, "project_overview.html", project=p, tab="overview", counts=counts, summary=summ,
                       sources=[s for s in sources if s["role"] != "rejected"],
@@ -113,7 +115,7 @@ def build_app(svc: HarvestService, allowed_hosts: set[str], datasette_app: Any |
         p = project_or_404(request.path_params["pid"])
         sources = repo.project_sources(p["id"])
         return render(request, "project_sources.html", **project_ctx(p, "sources"), sources=sources, roles=ROLES,
-                      backlog=repo.subreddit_backlog([s["subreddit"] for s in sources]))
+                      backlog=repo.subreddit_backlog([s["subreddit"] for s in sources], (repo.project_taxonomy(p["id"]) or {}).get("id")))
 
     def project_posts(request: Request):
         p = project_or_404(request.path_params["pid"])
@@ -254,9 +256,10 @@ def build_app(svc: HarvestService, allowed_hosts: set[str], datasette_app: Any |
         used = q.get("used", "all")
         sort = q.get("sort", "posts")
         needle = (q.get("q") or "").strip().lower()
-        rows = repo.subreddit_list()
+        tax = repo.get_taxonomy(q.get("taxonomy") or "") if q.get("taxonomy") else None
+        rows = repo.subreddit_list(tax["id"] if tax else None)
         for r in rows:
-            r["signal"] = (r["positives"] / r["reviewed"]) if r["reviewed"] else None
+            r["signal"] = (r["positives"] / r["reviewed"]) if r["reviewed"] and r["positives"] is not None else None
             r["removed_ratio"] = (r["removed"] or 0) / r["posts"] if r["posts"] else 0
         if needle:
             rows = [r for r in rows if needle in r["name"]]
@@ -267,16 +270,21 @@ def build_app(svc: HarvestService, allowed_hosts: set[str], datasette_app: Any |
         keys = {"posts": lambda r: -r["posts"], "signal": lambda r: -(r["signal"] if r["signal"] is not None else -1),
                 "newest": lambda r: -(r["newest"] or 0), "name": lambda r: r["name"]}
         rows.sort(key=keys.get(sort, keys["posts"]))
-        return render(request, "subreddits.html", subs=rows, used=used, sort=sort, needle=needle)
+        return render(request, "subreddits.html", subs=rows, used=used, sort=sort, needle=needle,
+                      taxonomy=tax["name"] if tax else "", taxonomies=sorted({t["name"] for t in repo.list_taxonomies()}))
 
     def subreddit_page(request: Request):
         name = request.path_params["name"]
-        d = repo.subreddit_detail(name)
+        tax = repo.get_taxonomy(request.query_params.get("taxonomy") or "") if request.query_params.get("taxonomy") else None
+        tid = tax["id"] if tax else None
+        d = repo.subreddit_detail(name, tid)
         if not d:
             raise HTTPException(404, "That subreddit is not stored locally")
-        d["signal"] = (d["classified"]["positives"] / d["classified"]["reviewed"]) if d["classified"]["reviewed"] else None
-        return render(request, "subreddit.html", d=d, top=repo.subreddit_top_posts(d["name"], False, 10),
-                      pains=repo.subreddit_top_posts(d["name"], True, 10), projects=repo.projects_overview(), roles=ROLES,
+        c = d["classified"]
+        d["signal"] = (c["positives"] / c["reviewed"]) if c["reviewed"] and c["positives"] is not None else None
+        return render(request, "subreddit.html", d=d, top=repo.subreddit_top_posts(d["name"], False, 10, tid),
+                      pains=repo.subreddit_top_posts(d["name"], True, 10, tid), taxonomy=tax["name"] if tax else "",
+                      taxonomies=sorted({t["name"] for t in repo.list_taxonomies()}), projects=repo.projects_overview(), roles=ROLES,
                       member={m_["id"] for m_ in d["projects"]})
 
     async def subreddit_add(request: Request):
@@ -378,10 +386,16 @@ def build_app(svc: HarvestService, allowed_hosts: set[str], datasette_app: Any |
         p = project_or_404(pid)
         f = await post_form(request)
         goal = f.get("goal", "").strip()
-        if len(goal) > 600:
+        method = f.get("method_md", "").strip()
+        if len(goal) > 600 or len(method) > 8000:
             return back(f, f"/p/{pid}", "bad")
-        svc.project_update(p["name"], goal=goal, actor="dashboard")
-        return back(f, f"/p/{pid}", "saved")
+        kw: dict[str, Any] = {"goal": goal}
+        if "method_md" in f:
+            kw["method_md"] = method
+        if "default_taxonomy" in f:
+            kw["default_taxonomy"] = f["default_taxonomy"].strip()
+        r = svc.project_update(p["name"], actor="dashboard", **kw)
+        return back(f, f"/p/{pid}", "bad" if "error" in r else "saved")
 
     async def edit_summary(request: Request):
         pid = request.path_params["pid"]

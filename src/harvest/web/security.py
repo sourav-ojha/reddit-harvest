@@ -37,25 +37,32 @@ class HostGuard:
         await self.app(scope, receive, send)
 
 
-class SecurityHeaders:
-    """CSP and friends on the app's own pages (the mounted raw SQL browser has its own inline scripts, so it is skipped)."""
+FRAME_ONLY = [(b"content-security-policy", b"frame-ancestors 'none'"), (b"x-frame-options", b"DENY"),
+              (b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"no-referrer")]
 
-    def __init__(self, app: ASGIApp, skip_prefix: str = "/raw"):
+
+class SecurityHeaders:
+    """Response headers on every page. The mounted raw SQL browser (Datasette) has inline scripts, so it only gets the
+    anti-framing / sniffing / referrer headers (its write queries must never be framable), not the strict CSP."""
+
+    def __init__(self, app: ASGIApp, relaxed_prefix: str = "/raw"):
         self.app = app
-        self.skip = skip_prefix
+        self.relaxed = relaxed_prefix
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope["path"].startswith(self.skip):
+        if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        relaxed = scope["path"] == self.relaxed or scope["path"].startswith(self.relaxed + "/")
 
         async def send_wrapper(message):
             if message["type"] == "http.response.start":
-                headers = list(message.get("headers", []))
-                headers += [(b"content-security-policy", CSP.encode()), (b"x-content-type-options", b"nosniff"),
-                            (b"x-frame-options", b"DENY"), (b"referrer-policy", b"no-referrer"),
-                            (b"cache-control", b"no-store")]
-                message["headers"] = headers
+                have = {k.lower() for k, _ in message.get("headers", [])}
+                extra = FRAME_ONLY if relaxed else [
+                    (b"content-security-policy", CSP.encode()), (b"x-frame-options", b"DENY"),
+                    (b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"no-referrer"),
+                    (b"cache-control", b"no-store")]
+                message["headers"] = list(message.get("headers", [])) + [h for h in extra if h[0] not in have]
             await send(message)
 
         await self.app(scope, receive, send_wrapper)

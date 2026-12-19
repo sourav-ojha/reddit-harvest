@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block title %}{{ tag_name }} · tags · reddit-harvest{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="/tags">Tags</a> / {{ tag_name }}</div><h1 style="margin-bottom:16px"><span class="chip" style="font-size:16px;line-height:30px;padding:0 12px">{{ tag_name }}</span></h1>
+{% if items.ideas %}<h2 style="margin-top:0">Ideas</h2><div class="card flush">{% for i in items.ideas %}<div class="row-item noselect"><div class="ttl"><a href="/idea/{{ i.id }}">{{ i.title }}</a></div>{{ m.badge(i.status) }}</div>{% endfor %}</div>{% endif %}
+{% if items.findings %}<h2>Findings</h2><div class="card flush">{% for f in items.findings %}<div class="row-item noselect"><div class="ttl"><a href="/p/{{ f.project_id }}/findings#f{{ f.id }}">{{ f.title }}</a></div>{{ m.badge(f.status) }}</div>{% endfor %}</div>{% endif %}
+{% if items.posts %}<h2>Posts <span class="muted small">{{ items.posts|length }}</span></h2><div class="card flush">{% for p in items.posts %}<div class="row-item noselect"><div><div class="ttl"><a href="/post/{{ p.id }}">{{ p.title or '(no title)' }}</a></div><div class="meta"><a href="/r/{{ p.subreddit }}">r/{{ p.subreddit }}</a> · {{ p.created_utc|day }} · {{ p.num_comments or 0 }} comments</div></div></div>{% endfor %}</div>{% endif %}
+{% endblock %}

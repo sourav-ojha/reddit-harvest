@@ -1,6 +1,6 @@
 # Plan v2: from "data store" to a research workspace
 
-**Status (2026-12-19): phases A and B are built** (see BUILD-NOTES.md, "v2 phases A and B"). Phases C and D are not built.
+**Status (2026-12-19): phases A, B, C and D are built** (see BUILD-NOTES.md, "v2 phases A and B" and "v2 phases C and D"). The engine improvements listed under phase D (recall audit, clustering, spot-check queue, comment-level insights) are not built.
 
 Date: 2026-12-19. Trigger: owner feedback after runs 1-3 and the first look at the dashboard.
 

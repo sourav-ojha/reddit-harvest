@@ -1,8 +1,8 @@
 {% macro csrf(token) %}<input type="hidden" name="csrf" value="{{ token }}">{% endmacro %}
 {% macro badge(value) %}<span class="badge b-{{ value }}">{{ value }}</span>{% endmacro %}
-{% macro tagchips(tags) %}{% for t in tags %}<span class="chip">{{ t.name if t is mapping else t }}</span>{% endfor %}{% endmacro %}
-{% macro conf(c) %}{% if c is not none %}<span class="bar" title="confidence {{ c }}"><i style="width:{{ (c * 100)|round|int }}%"></i></span> <span class="small muted">{{ '%.1f'|format(c) }}</span>{% endif %}{% endmacro %}
-{% macro status_form(url, token, current, options, next) %}
-<form class="inline" method="post" action="{{ url }}">{{ csrf(token) }}<input type="hidden" name="next" value="{{ next }}">
-<select name="status" data-autosubmit>{% for o in options %}<option value="{{ o }}" {{ 'selected' if o == current }}>{{ o }}</option>{% endfor %}</select> <button>Set</button></form>
-{% endmacro %}
+{% macro chips(tags, base=none) %}{% for t in tags %}{% set n = t.name if t is mapping else t %}{% if base %}<a class="chip" href="{{ base }}{{ n|urlencode }}">{{ n }}</a>{% else %}<span class="chip">{{ n }}</span>{% endif %}{% endfor %}{% endmacro %}
+{% macro conf(c) %}{% if c is not none %}<span class="bar" title="confidence {{ '%.1f'|format(c) }}"><i style="width:{{ (c * 100)|round|int }}%"></i></span> <span class="small muted">{{ '%.1f'|format(c) }}</span>{% endif %}{% endmacro %}
+{# one-button POST form; extra keyword args become hidden fields #}
+{% macro act(url, label, token, nxt, cls='sm', confirm=none) %}<form class="inline" method="post" action="{{ url }}"{% if confirm %} data-confirm="{{ confirm }}"{% endif %}>{{ csrf(token) }}<input type="hidden" name="next" value="{{ nxt }}">{% for k, v in kwargs.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}<button class="{{ cls }}">{{ label }}</button></form>{% endmacro %}
+{% macro field(label, grow=false) %}<label class="field{{ ' grow' if grow }}"><span>{{ label }}</span>{{ caller() }}</label>{% endmacro %}
+{% macro ratio_bar(x, warn=0.5, bad=0.7) %}{% if x is not none %}<span class="bar {{ 'bad' if x >= bad else ('warn' if x >= warn) }}"><i style="width:{{ (x * 100)|round|int }}%"></i></span>{% endif %}{% endmacro %}

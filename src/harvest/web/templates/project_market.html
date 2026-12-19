@@ -1,0 +1,14 @@
+{% extends "project_base.html" %}{% block body %}
+<p class="muted" style="max-width:85ch">Tools, competitors, prices, personas and phrases that people mention in this project's threads. Claude records them with a quote and a sentiment while reviewing posts; every mention links back to the post it came from.</p>
+{% for kind, ents in groups %}<h2>{{ kind|capitalize }}s <span class="muted small">{{ ents|length }}</span></h2>
+<div class="grid g2">{% for e in ents %}<div class="card"><div class="gap"><h3 style="margin:0;font-size:15px">{{ e.name }}</h3>
+<span class="small muted right">{{ e.mentions }} mention{{ 's' if e.mentions != 1 }}{% if e.pos or e.neg %} · <span style="color:var(--ok)">{{ e.pos or 0 }} positive</span> · <span style="color:var(--bad)">{{ e.neg or 0 }} negative</span>{% endif %}</span></div>
+{% if e.note %}<p class="small" style="margin:6px 0">{{ e.note }}</p>{% endif %}
+{% for s in e.sample %}<div class="quote {{ 'no' if s.sentiment == 'negative' else ('ok' if s.sentiment == 'positive') }}">{% if s.quote %}<div class="q">“{{ s.quote }}”</div>{% endif %}<div class="src-line"><a href="/post/{{ s.post_id }}">{{ (s.title or '')|snippet(70) }}</a>{% if s.subreddit %} · r/{{ s.subreddit }}{% endif %}{% if s.sentiment %} · {{ s.sentiment }}{% endif %}</div></div>{% endfor %}
+<div style="margin-top:8px">{{ m.act('/entity/' ~ e.id ~ '/remove', 'Remove', csrf, path, 'sm danger', 'Remove ' ~ e.name ~ ' and its mentions?') }}</div></div>{% endfor %}</div>
+{% else %}<div class="card empty">Nothing recorded yet. Ask Claude to pull out the competitors, tools and prices people mention (entity_add_mentions), or add one below.</div>{% endfor %}
+<h2>Add manually</h2><div class="card"><form class="form-row" method="post" action="/p/{{ project.id }}/entity">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ path }}">
+{% call m.field('Kind') %}<select name="kind">{% for k in kinds %}<option>{{ k }}</option>{% endfor %}</select>{% endcall %}
+{% call m.field('Name') %}<input type="text" name="name" required maxlength="80" style="width:220px">{% endcall %}
+{% call m.field('Note', true) %}<input type="text" name="note" maxlength="300" placeholder="e.g. $9 per month, free tier limited">{% endcall %}<button class="primary">Add</button></form></div>
+{% endblock %}

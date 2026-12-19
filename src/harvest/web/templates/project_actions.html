@@ -1,18 +1,23 @@
 {% extends "project_base.html" %}{% block body %}
-{% for st, title in [('doing','In progress'),('todo','To do'),('done','Done'),('dropped','Dropped')] %}{% if groups[st] or st in ('todo',) %}
-<h2 style="margin-top:{{ '4px' if loop.first else '22px' }}">{{ title }} <span class="muted small">{{ groups[st]|length }}</span></h2><div class="card" style="padding:4px 12px">
-{% for a in groups[st] %}<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><b>{{ a.title }}</b>
-<span class="badge">{{ a.owner }}</span><span class="badge">P{{ a.priority }}</span>{% if a.due %}<span class="badge {{ 'b-rejected' if a.due < now and st in ('todo','doing') }}">due {{ a.due|day }}</span>{% endif %}
-<form class="inline right" method="post" action="/action/{{ a.id }}/status">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ path }}">
-{% for s, l in [('doing','Start'),('done','Done'),('todo','Reopen'),('dropped','Drop')] if s != st %}<button name="status" value="{{ s }}">{{ l }}</button> {% endfor %}</form></div>
-{% if a.detail %}<div class="small muted">{{ a.detail }}</div>{% endif %}{% if a.finding_title %}<div class="small muted">finding: {{ a.finding_title }}</div>{% endif %}{% if a.idea_title %}<div class="small muted">idea: {{ a.idea_title }}</div>{% endif %}</div>
-{% else %}<p class="muted small">Nothing here.</p>{% endfor %}</div>{% endif %}{% endfor %}
-<h2>Add an action</h2><div class="card"><form method="post" action="/p/{{ project.id }}/action">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ path }}">
-<div class="row" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end"><label style="flex:1;display:flex;flex-direction:column;font-size:12px" class="muted">Title<input type="text" name="title" required maxlength="200"></label>
-<label class="muted" style="display:flex;flex-direction:column;font-size:12px">Owner<select name="owner"><option>you</option><option>claude</option></select></label>
-<label class="muted" style="display:flex;flex-direction:column;font-size:12px">Priority<select name="priority"><option value="1">1 high</option><option value="2" selected>2</option><option value="3">3 low</option></select></label>
-<label class="muted" style="display:flex;flex-direction:column;font-size:12px">Due<input type="date" name="due"></label></div>
-<textarea name="detail" placeholder="Details (optional)" style="margin-top:8px;min-height:50px"></textarea>
-<div class="row" style="margin-top:8px"><label>Finding<select name="finding"><option value="">none</option>{% for f in findings %}<option value="{{ f.id }}">{{ f.title|snippet(50) }}</option>{% endfor %}</select></label>
-<label>Idea<select name="idea"><option value="">none</option>{% for i in ideas %}<option value="{{ i.id }}">{{ i.title|snippet(50) }}</option>{% endfor %}</select></label><button class="primary">Add action</button></div></form></div>
-{% endblock %}
+<div class="main2 rev">
+<div class="card"><div class="hd"><h3>Add an action</h3></div>
+<form class="form-stack" method="post" action="/p/{{ project.id }}/action">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ path }}">
+{% call m.field('What needs doing?') %}<input type="text" name="title" required maxlength="200">{% endcall %}
+{% call m.field('Details') %}<textarea name="detail" rows="3" maxlength="1000"></textarea>{% endcall %}
+<div class="grid g3">{% call m.field('Owner') %}<select name="owner"><option>you</option><option>claude</option></select>{% endcall %}
+{% call m.field('Priority') %}<select name="priority"><option value="1">1 high</option><option value="2" selected>2 normal</option><option value="3">3 low</option></select>{% endcall %}
+{% call m.field('Due') %}<input type="date" name="due">{% endcall %}</div>
+{% call m.field('Related finding') %}<select name="finding"><option value="">none</option>{% for f in findings %}<option value="{{ f.id }}">{{ f.title|snippet(70) }}</option>{% endfor %}</select>{% endcall %}
+{% call m.field('Related idea') %}<select name="idea"><option value="">none</option>{% for i in ideas %}<option value="{{ i.id }}">{{ i.title|snippet(70) }}</option>{% endfor %}</select>{% endcall %}
+<div><button class="primary">Add action</button></div></form></div>
+<div>
+{% for label, key in [('In progress', 'doing'), ('To do', 'todo'), ('Done', 'done'), ('Dropped', 'dropped')] %}{% if groups[key] %}
+<h2 style="margin-top:0">{{ label }} <span class="muted small">{{ groups[key]|length }}</span></h2>
+<div class="card flush" style="margin-bottom:20px">{% for a in groups[key] %}
+<div class="row-item noselect"><div><div class="ttl" {% if key in ('done','dropped') %}style="font-weight:500;color:var(--muted)"{% endif %}>{{ a.title }}</div>
+<div class="meta"><span class="badge">P{{ a.priority }}</span> {{ a.owner }}{% if a.due %} · due {{ a.due|day }}{% if a.due < now and key in ('todo','doing') %} <span class="badge b-overdue">overdue</span>{% endif %}{% endif %}{% if a.finding_title %} · finding: <a href="/p/{{ project.id }}/findings#f{{ a.related_finding_id }}">{{ a.finding_title|snippet(50) }}</a>{% endif %}{% if a.idea_title %} · idea: <a href="/idea/{{ a.related_idea_id }}">{{ a.idea_title|snippet(50) }}</a>{% endif %}</div>
+{% if a.detail %}<div class="small" style="margin-top:4px;color:var(--muted)">{{ a.detail }}</div>{% endif %}</div>
+<div class="acts">{% for s, l in [('doing','Start'),('done','Done'),('dropped','Drop'),('todo','Reopen')] if s != a.status and not (s == 'doing' and a.status == 'done') %}<form class="inline" method="post" action="/action/{{ a.id }}/status">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ path }}"><input type="hidden" name="status" value="{{ s }}"><button class="sm">{{ l }}</button></form>{% endfor %}</div></div>{% endfor %}</div>
+{% endif %}{% endfor %}
+{% if not (groups.doing or groups.todo or groups.done or groups.dropped) %}<div class="card empty">No actions yet.</div>{% endif %}
+</div></div>{% endblock %}

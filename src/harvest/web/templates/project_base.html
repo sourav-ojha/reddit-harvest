@@ -1,9 +1,21 @@
 {% extends "base.html" %}{% block title %}{{ project.name }} · reddit-harvest{% endblock %}
 {% block content %}
-<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><h1>{{ project.name }}</h1>{{ m.badge(project.status) }}
-<form class="inline right" method="post" action="/p/{{ project.id }}/status">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ path }}">
-<select name="status">{% for s in ['active','paused','done'] %}<option {{ 'selected' if s == project.status }}>{{ s }}</option>{% endfor %}</select> <button>Set status</button></form></div>
-{% if project.goal %}<p class="muted" style="margin:2px 0">{{ project.goal }}</p>{% endif %}
-<div class="tabs">{% for key, label, n in [('overview','Overview',none),('sources','Sources',none),('posts','Posts',counts.posts),('findings','Findings and ideas',counts.findings),('actions','Actions',counts.open_actions),('log','Log and notes',none)] %}
-<a class="{{ 'on' if tab == key }}" href="/p/{{ project.id }}{{ '' if key == 'overview' else '/' ~ key }}">{{ label }}{% if n is not none %}<span class="n">{{ n }}</span>{% endif %}</a>{% endfor %}</div>
+<div class="crumbs"><a href="/">Projects</a> / {{ project.name }}</div>
+<div class="phead">
+  <div class="title">
+    <div class="gap"><h1>{{ project.name }}</h1>{{ m.badge(project.status) }}</div>
+    {% if project.goal %}<p class="goal">{{ project.goal }}</p>{% else %}<p class="goal faint">No goal written yet.</p>{% endif %}
+    <details class="edit"><summary>Edit goal</summary><div class="box">
+      <form class="form-stack" method="post" action="/p/{{ project.id }}/edit">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ path }}">
+        {% call m.field('What is this project trying to find out?') %}<textarea name="goal" maxlength="600" rows="3">{{ project.goal or '' }}</textarea>{% endcall %}
+        <div class="gap"><button class="primary">Save goal</button></div></form></div></details>
+  </div>
+  <div class="gap">
+    <form class="inline" method="post" action="/p/{{ project.id }}/status">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ path }}">
+      <select name="status" aria-label="Project status" onchange="this.form.submit()">{% for s in ['active','paused','done'] %}<option {{ 'selected' if s == project.status }}>{{ s }}</option>{% endfor %}</select><noscript><button>Set</button></noscript></form>
+    <a class="btn" href="/p/{{ project.id }}/report.md" title="One-page markdown report">Export report</a>
+  </div>
+</div>
+<nav class="tabs" aria-label="Project sections">{% for key, label, n in [('overview','Overview',none),('sources','Sources',none),('posts','Posts',counts.posts),('findings','Findings',counts.findings),('ideas','Ideas',none),('actions','Actions',counts.open_actions),('trends','Trends and digest',none),('market','Market map',none),('log','Log and notes',none)] %}
+<a class="{{ 'on' if tab == key }}" href="/p/{{ project.id }}{{ '' if key == 'overview' else '/' ~ key }}">{{ label }}{% if n is not none %}<span class="n">{{ n }}</span>{% endif %}</a>{% endfor %}</nav>
 {% block body %}{% endblock %}{% endblock %}

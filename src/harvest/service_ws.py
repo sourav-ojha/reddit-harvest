@@ -230,6 +230,20 @@ class WorkspaceService:
             out["skipped"] = problems[:5]
         return out
 
+    def mark_worth_acting(self, project: str, items: list[dict[str, Any]], flag: bool = True, actor: str = "claude") -> dict[str, Any]:
+        p, err = self._project(project)
+        if err:
+            return err
+        n = 0
+        for i in items:
+            kind, ref = i.get("kind"), str(i.get("ref_id") or "")
+            if kind in ("post", "comment") and self.repo.item_text(kind, ref) is not None:
+                self.repo.set_worth_acting(p["id"], kind, ref, flag, actor)
+                n += 1
+        if n:
+            self.repo.log(p["id"], actor, f"marked {n} item(s) {'worth acting on' if flag else 'not actionable'}")
+        return {"updated": n}
+
     # =============================================================================== findings ==
     def _evidence_rows(self, evidence: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
         rows, bad = [], []

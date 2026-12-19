@@ -197,7 +197,7 @@ def test_migration_003_upgrades_a_populated_v2_database():
     conn.execute("INSERT INTO project_items(project_id, kind, ref_id, note, created_at) VALUES (1, 'subreddit', 'r/Etsy', 'n', 1)")
     conn.execute("INSERT INTO ideas(title, project, created_at, updated_at) VALUES ('i', 'old', 1, 1)")
     conn.commit()
-    assert db.migrate(conn) == [3]
+    assert db.migrate(conn)[0] == 3  # 003 applies first; later migrations follow
     p = conn.execute("SELECT * FROM projects").fetchone()
     assert p["status"] == "active" and p["updated_at"] == 5 and p["question"] == "q"
     s = conn.execute("SELECT subreddit, role, why FROM project_subreddits").fetchone()

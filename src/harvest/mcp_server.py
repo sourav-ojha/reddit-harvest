@@ -144,7 +144,7 @@ def search_local(text: str, kind: str = "posts", limit: int = 25) -> dict:
 def query_local(sql: str, max_rows: int = 200) -> dict:
     """Run ONE read-only SELECT against the local SQLite store. Tables: posts, comments, subreddits, coverage,
     fetch_log, source_health, projects, project_items, notes, project_subreddits, tags, item_tags, item_insights,
-    findings, finding_evidence, action_items, project_summaries, activity_log (+ posts_fts, comments_fts for FTS5 MATCH).
+    findings, finding_evidence, action_items, project_summaries, activity_log, entities, entity_mentions (+ posts_fts, comments_fts for FTS5 MATCH).
     Select explicit columns; avoid raw_json unless needed (large). Writes are rejected. Output is capped (~40k chars)."""
     return _wrap(svc().query_local(sql, max_rows=max_rows))
 
@@ -289,6 +289,47 @@ def action_update(action_id: int, status: str | None = None, title: str | None =
 def action_list(project: str, status: str = "open") -> dict:
     """A project's actions. status: open (todo+doing) | todo | doing | done | dropped | all."""
     return svc().action_list(project, status)
+
+
+@mcp.tool()
+def project_digest(project: str, days: int = 7) -> dict:
+    """What changed in a project in the last N days (default 7): new posts per source, strongest new posts, findings and
+    actions added, overdue and upcoming actions, rising terms. Window uses archive time (lags the clock 1-3 days)."""
+    return _wrap(svc().project_digest(project, days))
+
+
+@mcp.tool()
+def rising_terms(project: str, days: int = 7, base_days: int = 28) -> dict:
+    """Words and phrases appearing in more posts in the last `days` than in the `base_days` before. Only sources with enough
+    stored history in both windows are compared (others are listed as excluded); treat results as leads, not conclusions."""
+    return _wrap(svc().rising_terms(project, days, base_days))
+
+
+@mcp.tool()
+def project_report(project: str) -> dict:
+    """One-page markdown report of a project (summary, ideas, findings with evidence, sources, actions, entities) for the
+    owner to share or paste into Obsidian/Notion. No usernames are included."""
+    return {"markdown": svc().project_report_md(project)}
+
+
+@mcp.tool()
+def entity_add_mentions(project: str, entities: list[dict]) -> dict:
+    """Record tools, competitors, prices, personas or terms people mention. entities: [{kind: tool|competitor|price|persona|term,
+    name, note?, mentions?: [{kind: post|comment, ref_id, sentiment?: positive|negative|neutral, quote?}]}]. Mentioned items must be
+    stored locally; quotes are verified. Builds the competitor and pricing map shown in the dashboard."""
+    return svc().entity_add_mentions(project, entities)
+
+
+@mcp.tool()
+def entity_list(project: str, kind: str | None = None) -> dict:
+    """Entities recorded for a project with mention counts and sentiment split."""
+    return svc().entity_list(project, kind)
+
+
+@mcp.tool()
+def finding_promote_to_idea(finding_id: int, title: str | None = None) -> dict:
+    """Turn a finding into an idea card: copies its supporting evidence and links both ways. Then score it with idea_upsert."""
+    return svc().finding_promote_to_idea(finding_id, title)
 
 
 @mcp.tool()

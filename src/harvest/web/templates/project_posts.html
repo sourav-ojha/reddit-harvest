@@ -1,19 +1,28 @@
 {% extends "project_base.html" %}{% block body %}
-<form class="row card" method="get" action="/p/{{ project.id }}/posts">
-<label>Subreddit<select name="sub"><option value="">all</option>{% for s in subs %}<option {{ 'selected' if s == f.sub }}>{{ s }}</option>{% endfor %}</select></label>
-<label>Show<select name="label">{% for v, l in [('all','all'),('positive','pain points'),('reviewed','reviewed'),('unreviewed','unreviewed'),('insight','has insight'),('actionable','worth acting on')] %}<option value="{{ v }}" {{ 'selected' if v == f.label }}>{{ l }}</option>{% endfor %}</select></label>
-<label>Tag<select name="tag"><option value="">any</option>{% for t in tags %}<option {{ 'selected' if t.name == f.tag }}>{{ t.name }}</option>{% endfor %}</select></label>
-<label>Sort<select name="sort">{% for v, l in [('recent','newest'),('signal','pain score'),('comments','most comments'),('score','top score')] %}<option value="{{ v }}" {{ 'selected' if v == f.sort }}>{{ l }}</option>{% endfor %}</select></label>
-<label style="flex:1">Text search<input type="search" name="q" value="{{ f.q }}" placeholder="words in title or body"></label><button class="primary">Filter</button></form>
+<form class="filters" method="get" action="/p/{{ project.id }}/posts">
+{% call m.field('Subreddit') %}<select name="sub"><option value="">all</option>{% for s in subs %}<option {{ 'selected' if s == f.sub }}>{{ s }}</option>{% endfor %}</select>{% endcall %}
+{% call m.field('Show') %}<select name="label">{% for v, l in [('all','all'),('positive','pain points'),('reviewed','reviewed'),('unreviewed','unreviewed'),('insight','has insight'),('actionable','worth acting on')] %}<option value="{{ v }}" {{ 'selected' if v == f.label }}>{{ l }}</option>{% endfor %}</select>{% endcall %}
+{% call m.field('Tag') %}<select name="tag"><option value="">any</option>{% for t in tags %}<option {{ 'selected' if t.name == f.tag }}>{{ t.name }}</option>{% endfor %}</select>{% endcall %}
+{% call m.field('Sort') %}<select name="sort">{% for v, l in [('recent','newest'),('signal','pain score'),('comments','most comments'),('score','top score')] %}<option value="{{ v }}" {{ 'selected' if v == f.sort }}>{{ l }}</option>{% endfor %}</select>{% endcall %}
+<label class="field search"><span>Text in title or body</span><input type="search" name="q" value="{{ f.q }}" placeholder="e.g. spreadsheet invoice"></label>
+<button class="primary">Apply</button>{% if f.sub or f.tag or f.q or f.label != 'all' or f.sort != 'recent' %}<a class="btn" href="/p/{{ project.id }}/posts">Clear</a>{% endif %}</form>
 {% if err %}<div class="notice">{{ err }}</div>{% endif %}
-<div class="small muted" style="margin-bottom:6px">{{ res.total }} posts{% if res.total > per %} · page {{ page }} of {{ ((res.total + per - 1) // per) }}{% endif %}</div>
-<div class="card" style="padding:4px 8px"><table><tr><th>Post</th><th class="num">Score</th><th class="num">Comments</th><th>Pain</th><th>Date</th></tr>
-{% for p in res.rows %}<tr><td><a href="/post/{{ p.id }}">{{ p.title or '(no title)' }}</a>{% if p.is_removed %} <span class="badge b-rejected">removed</span>{% endif %}
-<div class="small muted">r/{{ p.subreddit }}{% if not p.reviewed %} · unreviewed{% endif %}</div>
-{% if p.takeaway %}<div class="small">{{ p.takeaway }}</div>{% endif %}{% if p.tags %}<div>{% for t in p.tags.split(',') %}<a class="chip" href="/p/{{ project.id }}/posts?tag={{ t }}">{{ t }}</a>{% endfor %}</div>{% endif %}</td>
-<td class="num">{{ p.score if p.score is not none else '–' }}</td><td class="num">{{ p.num_comments if p.num_comments is not none else '–' }}{% if p.comments_stored %}<div class="small muted">{{ p.comments_stored }} stored</div>{% endif %}</td>
-<td>{% if p.pain_score is not none %}<span class="badge b-pain">{{ p.pain_score|round|int }}</span>{% endif %}</td><td class="small muted">{{ p.created_utc|day }}</td></tr>
-{% else %}<tr><td colspan="5" class="muted">No posts match.</td></tr>{% endfor %}</table></div>
+<form method="post" action="/p/{{ project.id }}/posts/bulk">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ request_uri }}">
+<div class="gap small muted" style="margin-bottom:8px"><span>{{ '{:,}'.format(res.total) }} posts{% if res.total > per %} · page {{ page }} of {{ ((res.total + per - 1) // per) }}{% endif %}</span>
+<span class="right gap"><a href="/p/{{ project.id }}/posts.csv">Download all as CSV</a></span></div>
+<div class="card flush">
+{% for p in res.rows %}
+<div class="row-item"><input type="checkbox" name="ids" value="{{ p.id }}" aria-label="Select post">
+<div><div class="ttl"><a href="/post/{{ p.id }}">{{ p.title or '(no title)' }}</a> {% if p.is_removed %}<span class="badge b-rejected">removed</span>{% endif %}</div>
+<div class="meta"><a href="/r/{{ p.subreddit }}">r/{{ p.subreddit }}</a> · {{ p.created_utc|day }} · {{ p.score if p.score is not none else '–' }} points · {{ p.num_comments if p.num_comments is not none else '–' }} comments{% if p.comments_stored %} ({{ p.comments_stored }} stored){% endif %}{% if not p.reviewed %} · <span class="faint">unreviewed</span>{% endif %}</div>
+{% if p.takeaway %}<div class="tk">{{ p.takeaway }}</div>{% endif %}
+{% if p.tags %}<div style="margin-top:6px">{% for t in p.tags.split(',') %}<a class="chip" href="/p/{{ project.id }}/posts?tag={{ t|urlencode }}">{{ t }}</a>{% endfor %}</div>{% endif %}</div>
+<div>{% if p.pain_score is not none %}<span class="badge b-pain" title="pain score">pain {{ p.pain_score|round|int }}</span>{% endif %}</div></div>
+{% else %}<div class="empty">No posts match these filters.</div>{% endfor %}
+{% if res.rows %}<div class="bulk"><span class="small muted">With selected:</span>
+<input type="text" name="tag" list="tagsuggest" placeholder="tag name" maxlength="40" aria-label="Tag to add"><datalist id="tagsuggest">{% for t in tags %}<option value="{{ t.name }}">{% endfor %}</datalist>
+<button name="do" value="tag">Add tag</button><button name="do" value="actionable">Mark worth acting on</button><button name="do" value="not_actionable" class="ghost">Unmark</button></div>{% endif %}
+</div></form>
 <div class="pager">{% set qs = 'sub=' ~ (f.sub|urlencode) ~ '&label=' ~ f.label ~ '&tag=' ~ (f.tag|urlencode) ~ '&sort=' ~ f.sort ~ '&q=' ~ (f.q|urlencode) %}
 {% if page > 1 %}<a class="btn" href="/p/{{ project.id }}/posts?{{ qs }}&page={{ page - 1 }}">Previous</a>{% endif %}{% if page * per < res.total %}<a class="btn" href="/p/{{ project.id }}/posts?{{ qs }}&page={{ page + 1 }}">Next</a>{% endif %}</div>
 {% endblock %}

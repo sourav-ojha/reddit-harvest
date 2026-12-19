@@ -1,0 +1,12 @@
+{% extends "project_base.html" %}{% block body %}
+<p class="muted" style="max-width:85ch">Ideas by stage. Score = demand<sup>0.6</sup> × (0.55 feasibility + 0.45 maintenance)<sup>0.4</sup>, so weak demand cannot be rescued by easy builds. Maintenance profile <b>A</b> static or client-side only, <b>B</b> local or GitHub-distributed, <b>C</b> light backend, <b>D</b> needs a database and server.</p>
+<div class="board">
+{% for st in statuses %}<div class="col"><h3><span>{{ st }}</span><span>{{ cols[st]|length }}</span></h3>
+{% for i in cols[st] %}<div class="tile"><div class="t"><a href="/idea/{{ i.id }}">{{ i.title }}</a></div>
+<div class="gap small muted" style="margin-top:4px"><span class="score" style="color:var(--text)">{{ '%.0f'|format(i.total_score) if i.total_score is not none else '–' }}</span><span>profile {{ i.maintenance_profile or '–' }}</span>
+<span>D {{ '%.0f'|format(i.demand_score) if i.demand_score is not none else '–' }} · F {{ '%.0f'|format(i.feasibility_score) if i.feasibility_score is not none else '–' }}</span></div>
+<form class="inline" style="margin-top:8px" method="post" action="/idea/{{ i.id }}/status">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ path }}"><select name="status" aria-label="Move to stage" onchange="this.form.submit()" style="height:28px;font-size:12.5px">{% for s in statuses %}<option {{ 'selected' if s == st }}>{{ s }}</option>{% endfor %}</select><noscript><button class="sm">Move</button></noscript></form></div>
+{% else %}<p class="small faint" style="padding:6px">Empty.</p>{% endfor %}</div>{% endfor %}
+</div>
+{% if not ideas %}<div class="card empty" style="margin-top:14px">No ideas yet. Turn a finding into one from the <a href="/p/{{ project.id }}/findings">Findings</a> tab.</div>{% endif %}
+{% endblock %}

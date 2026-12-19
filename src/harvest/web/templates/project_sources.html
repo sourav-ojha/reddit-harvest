@@ -1,17 +1,38 @@
 {% extends "project_base.html" %}{% block body %}
-<p class="muted small">Where to look. Core sources are mined and kept synced; candidates are worth a look; rejected sources stay on record with the reason so the same dead end is not explored twice. Stats are computed live from the local store.</p>
-<div class="card" style="padding:6px 8px"><table><tr><th>Subreddit</th><th>Role and why</th><th class="num">Posts</th><th class="num">Removed</th><th class="num">Reviewed</th><th class="num">Signal</th><th>Sync</th><th></th></tr>
-{% for s in sources %}<tr><td><b>r/{{ s.subreddit }}</b>{% if s.subscribers %}<div class="muted small">{{ '{:,}'.format(s.subscribers) }} members</div>{% endif %}{% if s.newest %}<div class="muted small">newest {{ s.newest|ago(now) }}</div>{% endif %}</td>
-<td><form method="post" action="/p/{{ project.id }}/source">{{ m.csrf(csrf) }}<input type="hidden" name="name" value="{{ s.subreddit }}"><input type="hidden" name="next" value="{{ path }}">
-<select name="role">{% for r in roles %}<option {{ 'selected' if r == s.role }}>{{ r }}</option>{% endfor %}</select> <input type="text" name="why" value="{{ s.why or '' }}" placeholder="why" style="width:92%;margin-top:4px"> <button>Save</button></form>{% if s.yield_note %}<div class="muted small">{{ s.yield_note }}</div>{% endif %}</td>
-<td class="num">{{ s.posts_stored }}{% if backlog.get(s.subreddit) %}<div class="muted small">{{ backlog[s.subreddit] }} unreviewed</div>{% endif %}</td><td class="num">{{ s.removed_ratio|pct }}</td><td class="num">{{ s.reviewed }}</td><td class="num">{{ s.positives }}{% if s.signal_rate is not none %} <span class="muted small">({{ s.signal_rate|pct }})</span>{% endif %}</td>
-<td class="small">{% if s.watch %}{{ s.watch }}<div class="muted">{{ 'on' if s.watch_enabled else 'off' }} · last {{ s.last_run_at|ago(now) }}</div>
-<form class="inline" method="post" action="/p/{{ project.id }}/source/sync">{{ m.csrf(csrf) }}<input type="hidden" name="watch" value="{{ s.watch }}"><input type="hidden" name="next" value="{{ path }}"><button class="link">Sync now</button></form>
-{% else %}<form class="inline" method="post" action="/p/{{ project.id }}/source/watch">{{ m.csrf(csrf) }}<input type="hidden" name="name" value="{{ s.subreddit }}"><input type="hidden" name="next" value="{{ path }}"><button class="link">Add watch</button></form>{% endif %}</td>
-<td><form class="inline" method="post" action="/p/{{ project.id }}/source/remove" data-confirm="Remove r/{{ s.subreddit }} from this project? Stored posts are kept.">{{ m.csrf(csrf) }}<input type="hidden" name="name" value="{{ s.subreddit }}"><input type="hidden" name="next" value="{{ path }}"><button class="link">Remove</button></form></td></tr>
-{% else %}<tr><td colspan="8" class="muted">No sources yet.</td></tr>{% endfor %}</table></div>
-<h2>Add a source</h2><div class="card"><form class="row" method="post" action="/p/{{ project.id }}/source">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ path }}">
-<label>Subreddit<input type="text" name="name" required placeholder="Etsy"></label><label>Role<select name="role">{% for r in roles %}<option>{{ r }}</option>{% endfor %}</select></label>
-<label style="flex:1">Why<input type="text" name="why" placeholder="reason (required for rejected)"></label><button class="primary">Add</button></form>
-<p class="small muted" style="margin-bottom:0">To find candidates, ask Claude (find_subreddits). Adding a watch keeps a source synced by the worker.</p></div>
+<p class="muted" style="max-width:80ch">Where to look. <b>Core</b> sources are mined and kept synced, <b>candidates</b> are worth a look, and <b>rejected</b> ones stay on record with the reason so the same dead end is not explored twice. Stats are computed live from the local store.</p>
+<div class="card flush">
+{% for s in sources %}
+<div class="src">
+  <div>
+    <div class="gap"><a class="name" href="/r/{{ s.subreddit }}">r/{{ s.subreddit }}</a>{{ m.badge(s.role) }}{% if s.subscribers %}<span class="small muted">{{ '{:,}'.format(s.subscribers) }} members</span>{% endif %}</div>
+    {% if s.why %}<p class="why">{{ s.why }}</p>{% else %}<p class="why faint">No reason recorded.</p>{% endif %}
+    {% if s.yield_note %}<div class="yn">Yield: {{ s.yield_note }}</div>{% endif %}
+    <details class="edit" style="margin-top:8px"><summary>Change role or reason</summary><div class="box">
+      <form class="form-stack" method="post" action="/p/{{ project.id }}/source">{{ m.csrf(csrf) }}<input type="hidden" name="name" value="{{ s.subreddit }}"><input type="hidden" name="next" value="{{ path }}">
+        {% call m.field('Role') %}<select name="role">{% for r in roles %}<option {{ 'selected' if r == s.role }}>{{ r }}</option>{% endfor %}</select>{% endcall %}
+        {% call m.field('Why (required for rejected)') %}<textarea name="why" rows="3" maxlength="400">{{ s.why or '' }}</textarea>{% endcall %}
+        <div><button class="primary">Save</button></div></form></div></details>
+  </div>
+  <dl class="kv">
+    <dt>Posts stored</dt><dd>{{ '{:,}'.format(s.posts_stored) }}</dd>
+    <dt>Removed</dt><dd>{{ s.removed_ratio|pct }} {{ m.ratio_bar(s.removed_ratio) }}</dd>
+    <dt>Reviewed</dt><dd>{{ s.reviewed }}{% if backlog.get(s.subreddit) %} <span class="muted">({{ backlog[s.subreddit] }} waiting)</span>{% endif %}</dd>
+    <dt>Pain points</dt><dd>{{ s.positives }}{% if s.signal_rate is not none %} <span class="muted">({{ s.signal_rate|pct }})</span>{% endif %}</dd>
+    <dt>Newest post</dt><dd>{{ s.newest|ago(now) if s.newest else '–' }}</dd>
+    <dt>Sync</dt><dd>{% if s.watch %}{{ s.watch }} · {{ 'on' if s.watch_enabled else 'off' }}{% else %}<span class="muted">not watched</span>{% endif %}</dd>
+  </dl>
+  <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">
+    {% if s.watch %}{{ m.act('/p/' ~ project.id ~ '/source/sync', 'Sync now', csrf, path, watch=s.watch) }}{% else %}{{ m.act('/p/' ~ project.id ~ '/source/watch', 'Add watch', csrf, path, name=s.subreddit) }}{% endif %}
+    {{ m.act('/p/' ~ project.id ~ '/source/remove', 'Remove', csrf, path, 'sm danger', 'Remove r/' ~ s.subreddit ~ ' from this project? Stored posts are kept.', name=s.subreddit) }}
+  </div>
+</div>
+{% else %}<div class="empty">No sources yet. Add one below, or open the <a href="/subreddits">subreddit explorer</a>.</div>{% endfor %}</div>
+
+<h2>Add a source</h2>
+<div class="card"><form class="form-row" method="post" action="/p/{{ project.id }}/source">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ path }}">
+{% call m.field('Subreddit') %}<input type="text" name="name" required placeholder="Etsy" style="width:200px">{% endcall %}
+{% call m.field('Role') %}<select name="role">{% for r in roles %}<option>{{ r }}</option>{% endfor %}</select>{% endcall %}
+{% call m.field('Why', true) %}<input type="text" name="why" placeholder="reason (required for rejected)" maxlength="400">{% endcall %}
+<button class="primary">Add</button></form>
+<p class="small muted" style="margin:10px 0 0">To find candidates, ask Claude (find_subreddits) or browse the <a href="/subreddits">subreddit explorer</a>. A watch keeps a source synced by the worker.</p></div>
 {% endblock %}

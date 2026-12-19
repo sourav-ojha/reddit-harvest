@@ -1,7 +1,11 @@
-"""Dashboard v2 (phase B): Home, Project (overview, sources, posts, findings, ideas, actions, log), Post page,
-Subreddits, Search, Sync. Server-rendered, localhost-only by default. Raw SQL browser (Datasette) is mounted at /raw."""
+"""Dashboard v2 (phases B, C, D): Home, Project (overview, sources, posts, findings, ideas board, actions, trends and digest,
+market map, log), Post page, Subreddit explorer, Tags, Search, Sync, exports. Server-rendered, localhost-only by default.
+Raw SQL browser (Datasette) is mounted at /raw."""
 from __future__ import annotations
 
+import csv
+import io
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -28,20 +32,28 @@ FLASH = {
     "queued_worker": "Queued. The worker (harvest worker) or `harvest sync` runs it.", "created": "Created.",
     "removed": "Removed.", "watching": "Watch added: it keeps this source synced.", "nowatch": "Add a watch first.",
     "bad": "That input was not valid.", "tagged": "Tag added.", "untagged": "Tag removed.",
+    "promoted": "Idea created from the finding. Score it next.", "renamed": "Tag renamed.", "merged": "Tags merged.",
+    "deleted": "Deleted.", "added": "Added.", "marked": "Updated.", "nothing": "Nothing was selected.",
 }
 ROLES = ("core", "candidate", "rejected")
+IDEA_STATUSES = ("new", "validating", "building", "shipped", "dropped")
+ENTITY_KINDS = ("competitor", "tool", "price", "persona", "term")
+SEARCH_PAGE = 30
+_CSV_RISKY = ("=", "+", "-", "@", "\t", "\r")
 
 
 def build_app(svc: HarvestService, allowed_hosts: set[str], datasette_app: Any | None = None) -> Starlette:
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     fmt.register(templates.env)
     templates.env.globals["has_raw"] = datasette_app is not None
+    templates.env.globals["asset_v"] = int(max((f.stat().st_mtime for f in (HERE / "static").glob("*")), default=0))  # cache-bust CSS/JS
     repo = svc.repo
 
     # ------------------------------------------------------------------------------ helpers --
     def render(request: Request, name: str, status_code: int = 200, **ctx: Any) -> Response:
         ctx.update(csrf=security.csrf_token(request), flash=FLASH.get(request.query_params.get("m", "")),
-                   path=request.url.path, now=svc._now())
+                   path=request.url.path, now=svc._now(),
+                   request_uri=request.url.path + ("?" + request.url.query if request.url.query else ""))
         resp = templates.TemplateResponse(request, name, ctx, status_code=status_code)
         security.ensure_cookie(request, resp)
         return resp
@@ -158,7 +170,7 @@ def build_app(svc: HarvestService, allowed_hosts: set[str], datasette_app: Any |
         return render(request, "post.html", post=post, comments=comments, projects=projects,
                       tags=repo.item_tags("post", pid_), all_tags=repo.list_tags(None, 200),
                       insights=repo.item_insights("post", pid_), classes=repo.post_classifications(pid_),
-                      findings=repo.post_findings(pid_), url=fmt.reddit(post["permalink"]),
+                      findings=repo.post_findings(pid_), url=fmt.reddit(post["permalink"]), thread=repo.thread_stats(pid_),
                       active_project=projects[0]["id"] if projects else None)
 
     def idea_page(request: Request):
@@ -170,22 +182,262 @@ def build_app(svc: HarvestService, allowed_hosts: set[str], datasette_app: Any |
                       project=repo.project_row(idea["project_id"]) if idea.get("project_id") else None,
                       tags=repo.item_tags("idea", str(iid)))
 
-    def subreddits_page(request: Request):
-        return render(request, "subreddits.html", subs=repo.all_subreddits_overview())
-
-    def search_page(request: Request):
-        q = (request.query_params.get("q") or "").strip()
-        kind = "comments" if request.query_params.get("kind") == "comments" else "posts"
-        items, err = [], None
-        if q:
-            try:
-                items = svc.search_local(q, kind=kind, limit=50)["items"]
-            except Exception as e:  # noqa: BLE001
-                err = f"Search syntax not understood: {e}"
-        return render(request, "search.html", q=q, kind=kind, items=items, err=err)
-
     def sync_page(request: Request):
         return render(request, "sync.html", sync=svc.sync_status(), health=svc.source_status())
+
+
+    # ------------------------------------------------------------------ phase C and D pages --
+    def clamp(v: int, lo: int, hi: int) -> int:
+        return max(lo, min(hi, v))
+
+    def project_ideas_page(request: Request):
+        p = project_or_404(request.path_params["pid"])
+        ideas = repo.project_ideas(p["id"], p["name"])
+        cols: dict[str, list[dict[str, Any]]] = {s: [] for s in IDEA_STATUSES}
+        for i in ideas:
+            cols[i["status"] if i["status"] in cols else "new"].append(i)
+        return render(request, "project_ideas.html", **project_ctx(p, "ideas"), cols=cols, statuses=IDEA_STATUSES, ideas=ideas)
+
+    def project_trends(request: Request):
+        p = project_or_404(request.path_params["pid"])
+        q = request.query_params
+        days = clamp(intp(q.get("days"), 60), 14, 365)
+        dd = clamp(intp(q.get("digest"), 7), 1, 90)
+        t = svc.trends(p["id"], days)
+        weeks = sorted({r["week"] for rows in t["signal"].values() for r in rows} | {r["week"] for rows in t["tags"].values() for r in rows})
+        signal = {sub: {r["week"]: r for r in rows} for sub, rows in t["signal"].items()}
+        tagrows = {name: {r["week"]: r["n"] for r in rows} for name, rows in t["tags"].items()}
+        return render(request, "project_trends.html", **project_ctx(p, "trends"), t=t, days=days, weeks=weeks, signal=signal,
+                      tagrows=tagrows, digest=svc.project_digest(p["name"], dd), digest_days=dd)
+
+    def project_market(request: Request):
+        p = project_or_404(request.path_params["pid"])
+        groups = []
+        for kind in ENTITY_KINDS:
+            ents = repo.project_entities(p["id"], kind)
+            for e in ents:
+                e["sample"] = repo.entity_mentions(e["id"], 3)
+            if ents:
+                groups.append((kind, ents))
+        return render(request, "project_market.html", **project_ctx(p, "market"), groups=groups, kinds=ENTITY_KINDS)
+
+    def download(body: str, name: str, media: str) -> Response:
+        return Response(body, media_type=f"{media}; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+    def slug(name: str) -> str:
+        return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "project"
+
+    def export_report(request: Request):
+        p = project_or_404(request.path_params["pid"])
+        return download(svc.project_report_md(p["name"]), f"{slug(p['name'])}-report.md", "text/markdown")
+
+    def export_digest(request: Request):
+        p = project_or_404(request.path_params["pid"])
+        days = clamp(intp(request.query_params.get("days"), 7), 1, 90)
+        return download(svc.digest_markdown(p["name"], days), f"{slug(p['name'])}-digest-{days}d.md", "text/markdown")
+
+    def export_posts(request: Request):
+        p = project_or_404(request.path_params["pid"])
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        cols = ["id", "subreddit", "title", "created_utc", "score", "num_comments", "pain_score", "tags", "takeaway", "url", "removed"]
+        w.writerow(cols)
+        safe = lambda v: ("'" + v) if isinstance(v, str) and v.startswith(_CSV_RISKY) else v  # noqa: E731  spreadsheet formula injection
+        for r in repo.export_posts(p["id"]):
+            w.writerow([safe(x) for x in (r["id"], r["subreddit"], r["title"], fmt.iso_day(r["created_utc"]), r["score"], r["num_comments"],
+                                          r["pain_score"], r["tags"], r["takeaway"], fmt.reddit(r["permalink"]), r["is_removed"])])
+        return download(buf.getvalue(), f"{slug(p['name'])}-posts.csv", "text/csv")
+
+    def subreddits_page(request: Request):
+        q = request.query_params
+        used = q.get("used", "all")
+        sort = q.get("sort", "posts")
+        needle = (q.get("q") or "").strip().lower()
+        rows = repo.subreddit_list()
+        for r in rows:
+            r["signal"] = (r["positives"] / r["reviewed"]) if r["reviewed"] else None
+            r["removed_ratio"] = (r["removed"] or 0) / r["posts"] if r["posts"] else 0
+        if needle:
+            rows = [r for r in rows if needle in r["name"]]
+        if used == "used":
+            rows = [r for r in rows if r["used_by"]]
+        elif used == "unused":
+            rows = [r for r in rows if not r["used_by"]]
+        keys = {"posts": lambda r: -r["posts"], "signal": lambda r: -(r["signal"] if r["signal"] is not None else -1),
+                "newest": lambda r: -(r["newest"] or 0), "name": lambda r: r["name"]}
+        rows.sort(key=keys.get(sort, keys["posts"]))
+        return render(request, "subreddits.html", subs=rows, used=used, sort=sort, needle=needle)
+
+    def subreddit_page(request: Request):
+        name = request.path_params["name"]
+        d = repo.subreddit_detail(name)
+        if not d:
+            raise HTTPException(404, "That subreddit is not stored locally")
+        d["signal"] = (d["classified"]["positives"] / d["classified"]["reviewed"]) if d["classified"]["reviewed"] else None
+        return render(request, "subreddit.html", d=d, top=repo.subreddit_top_posts(d["name"], False, 10),
+                      pains=repo.subreddit_top_posts(d["name"], True, 10), projects=repo.projects_overview(), roles=ROLES,
+                      member={m_["id"] for m_ in d["projects"]})
+
+    async def subreddit_add(request: Request):
+        name = request.path_params["name"]
+        f = await post_form(request)
+        proj = repo.project_row(intp(f.get("project")))
+        if not proj:
+            return back(f, f"/r/{name}", "bad")
+        r = svc.project_add_subreddits(proj["name"], [{"name": name, "role": f.get("role") or "candidate",
+                                                        "why": f.get("why", "").strip() or None}], actor="dashboard")
+        return back(f, f"/r/{name}", "bad" if "error" in r or r.get("problems") else "added")
+
+    async def subreddit_watch(request: Request):
+        name = request.path_params["name"]
+        f = await post_form(request)
+        r = svc.watch_add(f"{norm_sub(name)}-30d", subreddit=norm_sub(name), backfill_days=30)
+        return back(f, f"/r/{name}", "bad" if "error" in r else "watching")
+
+    def tags_page(request: Request):
+        return render(request, "tags.html", tags=repo.tag_overview())
+
+    def tag_page(request: Request):
+        name = request.path_params["name"]
+        items = repo.tagged_items(name, 200)
+        if not any(items.values()):
+            raise HTTPException(404, "No items carry that tag")
+        return render(request, "tag.html", tag_name=name, items=items)
+
+    async def tag_rename(request: Request):
+        f = await post_form(request)
+        r = svc.tag_rename(f.get("old", ""), f.get("new", ""))
+        if "error" in r or r["result"] == "missing":
+            return back(f, "/tags", "bad")
+        return back(f, "/tags", "merged" if r["result"] == "merged" else "renamed")
+
+    async def tag_delete(request: Request):
+        f = await post_form(request)
+        svc.tag_delete(f.get("name", ""))
+        return back(f, "/tags", "deleted")
+
+    def search_page(request: Request):
+        q = request.query_params
+        text = (q.get("q") or "").strip()
+        kind = q.get("kind") if q.get("kind") in ("posts", "comments", "findings") else "posts"
+        page = max(1, intp(q.get("page"), 1))
+        sub, tag = (q.get("sub") or "").strip(), (q.get("tag") or "").strip()
+        pid = intp(q.get("project")) or None
+        res: dict[str, Any] = {"total": 0, "rows": []}
+        fi: dict[str, list[dict[str, Any]]] = {"findings": [], "ideas": []}
+        if text:
+            try:
+                if kind == "posts":
+                    res = repo.search_posts_facets(text, sub or None, pid, tag or None, limit=SEARCH_PAGE, offset=(page - 1) * SEARCH_PAGE)
+                elif kind == "comments":
+                    res = repo.search_comments_facets(text, sub or None, pid, limit=SEARCH_PAGE, offset=(page - 1) * SEARCH_PAGE)
+                else:
+                    fi = repo.search_findings_ideas(text, pid)
+            except Exception as e:  # noqa: BLE001  never a 500 for odd search text
+                res["error"] = f"Search failed: {e}"
+        return render(request, "search.html", q=text, kind=kind, res=res, fi=fi, page=page, per=SEARCH_PAGE, sub=sub, tag=tag,
+                      project_id=pid, projects=repo.projects_overview(), all_tags=repo.list_tags(None, 300))
+
+    async def post_form_multi(request: Request):
+        form = await request.form()
+        if not security.verify_csrf(request, str(form.get("csrf") or "")):
+            raise HTTPException(403, "Bad or missing CSRF token. Reload the page and try again.")
+        return form
+
+    async def bulk_posts(request: Request):
+        pid = request.path_params["pid"]
+        p = project_or_404(pid)
+        form = await post_form_multi(request)
+        f = {k: str(v) for k, v in form.items() if k not in ("csrf", "ids")}
+        ids = [str(i) for i in form.getlist("ids")][:200]
+        if not ids:
+            return back(f, f"/p/{pid}/posts", "nothing")
+        do = f.get("do")
+        items = [{"kind": "post", "ref_id": i} for i in ids]
+        if do == "tag":
+            tags = [t for t in f.get("tag", "").replace(",", " ").split() if t][:8]
+            r = svc.tag_items(items, tags, project=p["name"], actor="dashboard") if tags else {"error": "no tag"}
+            return back(f, f"/p/{pid}/posts", "bad" if "error" in r else "tagged")
+        if do in ("actionable", "not_actionable"):
+            svc.mark_worth_acting(p["name"], items, flag=(do == "actionable"), actor="dashboard")
+            return back(f, f"/p/{pid}/posts", "marked")
+        return back(f, f"/p/{pid}/posts", "bad")
+
+    async def mark_actionable(request: Request):
+        post_id = request.path_params["post_id"]
+        f = await post_form(request)
+        proj = repo.project_row(intp(f.get("project")))
+        if not proj:
+            return back(f, f"/post/{post_id}", "bad")
+        svc.mark_worth_acting(proj["name"], [{"kind": "post", "ref_id": post_id}], flag=f.get("flag") == "1", actor="dashboard")
+        return back(f, f"/post/{post_id}", "marked")
+
+    async def edit_project(request: Request):
+        pid = request.path_params["pid"]
+        p = project_or_404(pid)
+        f = await post_form(request)
+        goal = f.get("goal", "").strip()
+        if len(goal) > 600:
+            return back(f, f"/p/{pid}", "bad")
+        svc.project_update(p["name"], goal=goal, actor="dashboard")
+        return back(f, f"/p/{pid}", "saved")
+
+    async def edit_summary(request: Request):
+        pid = request.path_params["pid"]
+        p = project_or_404(pid)
+        f = await post_form(request)
+        lines = lambda k: [ln.strip() for ln in f.get(k, "").splitlines() if ln.strip()][:12]  # noqa: E731
+        r = svc.project_set_summary(p["name"], f.get("summary_md", "").strip()[:8000], lines("key_findings"), lines("open_questions"),
+                                    actor="dashboard")
+        return back(f, f"/p/{pid}", "bad" if "error" in r else "saved")
+
+    async def add_entity(request: Request):
+        pid = request.path_params["pid"]
+        p = project_or_404(pid)
+        f = await post_form(request)
+        r = svc.entity_add_mentions(p["name"], [{"kind": f.get("kind", ""), "name": f.get("name", ""), "note": f.get("note", "").strip() or None}],
+                                    actor="dashboard")
+        return back(f, f"/p/{pid}/market", "bad" if r.get("problems") else "added")
+
+    async def remove_entity(request: Request):
+        eid = request.path_params["eid"]
+        e = repo.get_entity(eid)
+        if not e:
+            raise HTTPException(404, "No such entity")
+        f = await post_form(request)
+        svc.entity_remove(eid, actor="dashboard")
+        return back(f, f"/p/{e['project_id']}/market", "deleted")
+
+    async def promote_finding(request: Request):
+        fid = request.path_params["fid"]
+        fd = repo.get_finding(fid)
+        if not fd:
+            raise HTTPException(404, "No such finding")
+        f = await post_form(request)
+        r = svc.finding_promote_to_idea(fid, actor="dashboard")
+        if "error" in r:
+            return back(f, f"/p/{fd['project_id']}/findings", "bad")
+        return RedirectResponse(f"/idea/{r['idea_id']}?m=promoted", status_code=303)
+
+    async def edit_idea(request: Request):
+        iid = request.path_params["iid"]
+        if not repo.get_idea(iid):
+            raise HTTPException(404, "No such idea")
+        f = await post_form(request)
+        kw: dict[str, Any] = {}
+        for k in ("demand_score", "feasibility_score"):
+            if f.get(k, "").strip():
+                try:
+                    kw[k] = float(f[k])
+                except ValueError:
+                    return back(f, f"/idea/{iid}", "bad")
+        if f.get("maintenance_profile") in ("A", "B", "C", "D"):
+            kw["maintenance_profile"] = f["maintenance_profile"]
+        if "notes_md" in f:
+            kw["notes_md"] = f["notes_md"][:8000]
+        r = svc.idea_upsert(idea_id=iid, **kw)
+        return back(f, f"/idea/{iid}", "bad" if "error" in r else "saved")
 
     # --------------------------------------------------------------------------------- writes --
     async def new_project(request: Request):
@@ -321,6 +573,18 @@ def build_app(svc: HarvestService, allowed_hosts: set[str], datasette_app: Any |
         Route(P + "/source/remove", remove_source, methods=["POST"]), Route(P + "/source/watch", watch_source, methods=["POST"]),
         Route(P + "/source/sync", sync_source, methods=["POST"]), Route(P + "/action", add_action, methods=["POST"]),
         Route(P + "/ask", ask_claude, methods=["POST"]),
+        Route(P + "/ideas", project_ideas_page), Route(P + "/trends", project_trends), Route(P + "/market", project_market),
+        Route(P + "/report.md", export_report), Route(P + "/digest.md", export_digest), Route(P + "/posts.csv", export_posts),
+        Route(P + "/posts/bulk", bulk_posts, methods=["POST"]), Route(P + "/edit", edit_project, methods=["POST"]),
+        Route(P + "/summary", edit_summary, methods=["POST"]), Route(P + "/entity", add_entity, methods=["POST"]),
+        Route("/entity/{eid:int}/remove", remove_entity, methods=["POST"]),
+        Route("/finding/{fid:int}/promote", promote_finding, methods=["POST"]),
+        Route("/idea/{iid:int}/edit", edit_idea, methods=["POST"]),
+        Route("/post/{post_id:str}/actionable", mark_actionable, methods=["POST"]),
+        Route("/r/{name:str}", subreddit_page), Route("/r/{name:str}/add", subreddit_add, methods=["POST"]),
+        Route("/r/{name:str}/watch", subreddit_watch, methods=["POST"]),
+        Route("/tags", tags_page), Route("/tag/{name:str}", tag_page), Route("/tags/rename", tag_rename, methods=["POST"]),
+        Route("/tags/delete", tag_delete, methods=["POST"]),
         Route("/action/{aid:int}/status", action_status, methods=["POST"]),
         Route("/finding/{fid:int}/status", finding_status, methods=["POST"]),
         Route("/idea/{iid:int}", idea_page), Route("/idea/{iid:int}/status", idea_status, methods=["POST"]),

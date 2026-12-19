@@ -258,6 +258,14 @@ class WorkspaceRepo:
                 )
         return len(rows)
 
+    def set_worth_acting(self, pid: int, kind: str, ref: str, flag: bool, created_by: str) -> None:
+        """Toggle 'worth acting on' without touching an existing takeaway or quote."""
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO item_insights(item_kind, item_id, project_id, worth_acting_on, created_by, created_at) VALUES (?,?,?,?,?,?) "
+                "ON CONFLICT(item_kind, item_id, project_id) DO UPDATE SET worth_acting_on=excluded.worth_acting_on",
+                (kind, ref, pid, 1 if flag else 0, created_by, int(time.time())))
+
     def item_insights(self, kind: str, ref: str) -> list[dict[str, Any]]:
         rows = self.conn.execute(
             "SELECT i.*, p.name AS project FROM item_insights i LEFT JOIN projects p ON p.id=i.project_id "

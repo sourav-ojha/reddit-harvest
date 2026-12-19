@@ -1,11 +1,23 @@
 {% extends "base.html" %}{% block title %}{{ idea.title }} · reddit-harvest{% endblock %}
 {% block content %}
-<p class="small muted"><a href="/">Projects</a>{% if project %} · <a href="/p/{{ project.id }}/findings">{{ project.name }}</a>{% endif %}</p>
-<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h1>{{ idea.title }}</h1>{{ m.badge(idea.status) }}
-<form class="inline right" method="post" action="/idea/{{ idea.id }}/status">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="/idea/{{ idea.id }}"><select name="status">{% for s in ['new','validating','building','shipped','dropped'] %}<option {{ 'selected' if s == idea.status }}>{{ s }}</option>{% endfor %}</select> <button>Set status</button></form></div>
-<div class="grid g4" style="margin:12px 0"><div class="stat"><b>{{ '%.1f'|format(idea.total_score) if idea.total_score is not none else '–' }}</b><span>score</span></div><div class="stat"><b>{{ '%.0f'|format(idea.demand_score) if idea.demand_score is not none else '–' }}</b><span>demand</span></div><div class="stat"><b>{{ '%.0f'|format(idea.feasibility_score) if idea.feasibility_score is not none else '–' }}</b><span>feasibility</span></div><div class="stat"><b>{{ idea.maintenance_profile or '–' }}</b><span>maintenance profile</span></div></div>
-{% if idea.problem_statement %}<div class="card"><h3>Problem</h3><p style="margin:0">{{ idea.problem_statement }}</p></div>{% endif %}
-<div class="card small"><b>Personas:</b> {{ idea.personas or '–' }} · <b>Domain:</b> {{ idea.domain or '–' }} · <b>Revenue:</b> {{ idea.revenue_model or '–' }} · <b>Build effort:</b> {{ idea.build_effort or '–' }}</div>
-{% if idea.notes_md %}<div class="card"><h3>Notes</h3><div class="md small">{{ idea.notes_md|md }}</div></div>{% endif %}
-<h2>Evidence <span class="muted small">{{ evidence|length }}</span></h2>{% for e in evidence %}<div class="card"><div class="small muted">{{ e.kind }} · r/{{ e.subreddit }} · <a href="/post/{{ e.post_id or e.ref_id }}">{{ (e.title or '')|snippet(90) }}</a>{% if e.url %} · <a href="{{ e.url }}" target="_blank" rel="noopener noreferrer">Reddit</a>{% endif %}</div>{% if e.quote %}<div class="quote body">“{{ e.quote }}”</div>{% endif %}</div>{% else %}<p class="muted small">No evidence linked.</p>{% endfor %}
-{% endblock %}
+<div class="crumbs"><a href="/">Projects</a>{% if project %} / <a href="/p/{{ project.id }}/ideas">{{ project.name }}</a>{% endif %}</div>
+<div class="phead"><div class="title"><div class="gap"><h1>{{ idea.title }}</h1>{{ m.badge(idea.status) }}</div></div>
+<form class="inline" method="post" action="/idea/{{ idea.id }}/status">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="/idea/{{ idea.id }}"><select name="status" aria-label="Stage" onchange="this.form.submit()">{% for s in ['new','validating','building','shipped','dropped'] %}<option {{ 'selected' if s == idea.status }}>{{ s }}</option>{% endfor %}</select></form></div>
+<div class="grid g4" style="margin:16px 0"><div class="stat"><b>{{ '%.1f'|format(idea.total_score) if idea.total_score is not none else '–' }}</b><span>score</span></div><div class="stat"><b>{{ '%.0f'|format(idea.demand_score) if idea.demand_score is not none else '–' }}</b><span>demand</span></div><div class="stat"><b>{{ '%.0f'|format(idea.feasibility_score) if idea.feasibility_score is not none else '–' }}</b><span>feasibility</span></div><div class="stat"><b>{{ idea.maintenance_profile or '–' }}</b><span>maintenance profile</span></div></div>
+<div class="main2">
+<div>
+{% if idea.problem_statement %}<div class="card"><div class="hd"><h3>Problem</h3></div><p style="margin:0">{{ idea.problem_statement }}</p></div>{% endif %}
+<div class="card"><div class="hd"><h3>Details</h3></div><dl class="kv"><dt>Personas</dt><dd style="text-align:left">{{ idea.personas or '–' }}</dd><dt>Domain</dt><dd style="text-align:left">{{ idea.domain or '–' }}</dd><dt>Revenue model</dt><dd style="text-align:left">{{ idea.revenue_model or '–' }}</dd><dt>Build effort</dt><dd style="text-align:left">{{ idea.build_effort or '–' }}</dd></dl></div>
+{% if idea.notes_md %}<div class="card"><div class="hd"><h3>Notes</h3></div><div class="md">{{ idea.notes_md|md }}</div></div>{% endif %}
+<h2>Evidence <span class="muted small">{{ evidence|length }}</span></h2>
+{% for e in evidence %}<div class="card"><div class="small muted">{{ e.kind }} · <a href="/r/{{ e.subreddit }}">r/{{ e.subreddit }}</a> · <a href="/post/{{ e.post_id or e.ref_id }}">{{ (e.title or '')|snippet(90) }}</a>{% if e.permalink %} · <a href="{{ e.permalink|reddit }}" target="_blank" rel="noopener noreferrer">Reddit</a>{% endif %}</div>{% if e.quote %}<div class="quote"><div class="q">“{{ e.quote }}”</div></div>{% endif %}</div>{% else %}<div class="card empty">No evidence linked.</div>{% endfor %}
+</div>
+<div><div class="card"><div class="hd"><h3>Edit scores and notes</h3></div>
+<form class="form-stack" method="post" action="/idea/{{ idea.id }}/edit">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="/idea/{{ idea.id }}">
+<div class="grid g3">{% call m.field('Demand 0-100') %}<input type="number" name="demand_score" min="0" max="100" step="1" value="{{ '%.0f'|format(idea.demand_score) if idea.demand_score is not none }}">{% endcall %}
+{% call m.field('Feasibility 0-100') %}<input type="number" name="feasibility_score" min="0" max="100" step="1" value="{{ '%.0f'|format(idea.feasibility_score) if idea.feasibility_score is not none }}">{% endcall %}
+{% call m.field('Profile') %}<select name="maintenance_profile"><option value="">–</option>{% for pf in ['A','B','C','D'] %}<option {{ 'selected' if pf == idea.maintenance_profile }}>{{ pf }}</option>{% endfor %}</select>{% endcall %}</div>
+{% call m.field('Notes (markdown)') %}<textarea name="notes_md" rows="8">{{ idea.notes_md or '' }}</textarea>{% endcall %}
+<div><button class="primary">Save</button></div></form></div>
+{% if tags %}<div class="card"><div class="hd"><h3>Tags</h3></div>{% for t in tags %}<a class="chip" href="/tag/{{ t.name|urlencode }}">{{ t.name }}</a>{% endfor %}</div>{% endif %}</div>
+</div>{% endblock %}

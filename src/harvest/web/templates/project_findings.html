@@ -1,19 +1,25 @@
 {% extends "project_base.html" %}{% block body %}
-<div class="small" style="margin-bottom:10px">Show: <a href="?">all</a> · <a href="?status=new">to review</a> · <a href="?status=confirmed">confirmed</a> · <a href="?status=rejected">rejected</a></div>
-{% for f in findings %}<div class="card" id="f{{ f.id }}"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="badge b-{{ f.type }}">{{ f.type }}</span>{{ m.badge(f.status) }}<h3 style="margin:0">{{ f.title }}</h3>{{ m.conf(f.confidence) }}
-<form class="inline right" method="post" action="/finding/{{ f.id }}/status">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ path }}#f{{ f.id }}">
-{% for s in ['confirmed','rejected','new'] if s != f.status %}<button name="status" value="{{ s }}">{{ {'confirmed':'Confirm','rejected':'Reject','new':'Reopen'}[s] }}</button> {% endfor %}</form></div>
-{% if f.why_it_matters %}<p style="margin:8px 0"><b>Why it matters.</b> {{ f.why_it_matters }}</p>{% endif %}
-{% if f.body_md %}<div class="md small">{{ f.body_md|md }}</div>{% endif %}
-{% if f.tag_list %}<div style="margin-top:6px">{% for t in f.tag_list %}<span class="chip">{{ t }}</span>{% endfor %}</div>{% endif %}
-{% if f.evidence %}<details {{ 'open' if f.evidence|length <= 3 }}><summary>{{ f.support }} supporting · {{ f.counter }} counter evidence</summary>
-{% for e in f.evidence %}<div class="quote {{ 'ok' if e.quote_verified == 1 else ('no' if e.quote_verified == 0) }}"><span class="badge {{ 'b-risk' if e.stance == 'counter' else 'b-ok' }}">{{ e.stance }}</span>
-{% if e.quote %}<span class="body">“{{ e.quote }}”</span>{% endif %}
-<div class="small muted">{{ e.kind }} in r/{{ e.subreddit }}: <a href="/post/{{ e.post_id }}">{{ (e.title or '')|snippet(80) }}</a>{% if e.permalink %} · <a href="{{ e.permalink|reddit }}" target="_blank" rel="noopener noreferrer">Reddit</a>{% endif %}
-{% if e.quote_verified == 1 %} · quote verified in stored text{% elif e.quote_verified == 0 %} · quote NOT found verbatim{% endif %}</div></div>{% endfor %}</details>
-{% else %}<p class="small muted">No evidence attached.</p>{% endif %}</div>
-{% else %}<div class="card"><p class="muted">No findings here yet. Ask Claude to run an insight pass.</p></div>{% endfor %}
-<h2>Ideas</h2><div class="card" style="padding:4px 8px"><table><tr><th>Idea</th><th>Status</th><th>Profile</th><th class="num">Demand</th><th class="num">Feasibility</th><th class="num">Score</th></tr>
-{% for i in ideas %}<tr><td><a href="/idea/{{ i.id }}">{{ i.title }}</a></td><td>{{ m.badge(i.status) }}</td><td>{{ i.maintenance_profile or '–' }}</td><td class="num">{{ '%.0f'|format(i.demand_score) if i.demand_score is not none else '–' }}</td><td class="num">{{ '%.0f'|format(i.feasibility_score) if i.feasibility_score is not none else '–' }}</td><td class="num"><b>{{ '%.1f'|format(i.total_score) if i.total_score is not none else '–' }}</b></td></tr>{% else %}<tr><td colspan="6" class="muted">No ideas linked to this project.</td></tr>{% endfor %}</table></div>
-<p class="small muted">Profile A = static or client-side only, B = local or GitHub-distributed, C = light backend, D = needs a database and server. Score gates demand: demand^0.6 × (0.55 feasibility + 0.45 maintenance)^0.4.</p>
+<div class="gap" style="margin-bottom:12px"><span class="small muted">Show</span>
+{% for v, l in [('', 'all'), ('new', 'to review'), ('confirmed', 'confirmed'), ('rejected', 'rejected')] %}<a class="btn sm {{ 'primary' if (status or '') == v }}" href="?{{ 'status=' ~ v if v }}">{{ l }}</a>{% endfor %}
+<span class="small muted right">Claude cites stored posts and comments; quotes are checked against the stored text.</span></div>
+{% for f in findings %}
+<div class="card finding" id="f{{ f.id }}">
+  <div class="gap"><span class="badge b-{{ f.type }}">{{ f.type }}</span>{{ m.badge(f.status) }}{{ m.conf(f.confidence) }}
+    <span class="right gap">
+      {% if f.idea_id %}<a class="btn sm" href="/idea/{{ f.idea_id }}">Idea #{{ f.idea_id }}</a>{% else %}{{ m.act('/finding/' ~ f.id ~ '/promote', 'Turn into idea', csrf, path) }}{% endif %}
+      {% for s in ['confirmed','rejected','new'] if s != f.status %}<form class="inline" method="post" action="/finding/{{ f.id }}/status">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="{{ path }}#f{{ f.id }}"><input type="hidden" name="status" value="{{ s }}"><button class="sm">{{ {'confirmed':'Confirm','rejected':'Reject','new':'Reopen'}[s] }}</button></form>{% endfor %}
+    </span></div>
+  <h3 style="font-size:16px;margin:10px 0 4px">{{ f.title }}</h3>
+  {% if f.why_it_matters %}<div class="why"><b>Why it matters.</b> {{ f.why_it_matters }}</div>{% endif %}
+  {% if f.body_md %}<div class="md">{{ f.body_md|md }}</div>{% endif %}
+  {% if f.tag_list %}<div style="margin-top:8px">{% for t in f.tag_list %}<a class="chip" href="/tag/{{ t|urlencode }}">{{ t }}</a>{% endfor %}</div>{% endif %}
+  {% if f.evidence %}<details style="margin-top:10px" {{ 'open' if f.evidence|length <= 3 }}><summary>{{ f.support }} supporting · {{ f.counter }} counter evidence</summary>
+  {% for e in f.evidence %}<div class="quote {{ 'ok' if e.quote_verified == 1 else ('no' if e.quote_verified == 0) }}">
+    <div class="gap"><span class="badge {{ 'b-counter' if e.stance == 'counter' else 'b-support' }}">{{ e.stance }}</span><span class="small muted">{{ e.kind }} in <a href="/r/{{ e.subreddit }}">r/{{ e.subreddit }}</a></span></div>
+    {% if e.quote %}<div class="q">“{{ e.quote }}”</div>{% endif %}
+    <div class="src-line"><a href="/post/{{ e.post_id }}">{{ (e.title or '')|snippet(90) }}</a>{% if e.permalink %} · <a href="{{ e.permalink|reddit }}" target="_blank" rel="noopener noreferrer">Reddit</a>{% endif %}
+    {% if e.quote_verified == 1 %} · quote verified in stored text{% elif e.quote_verified == 0 %} · quote NOT found verbatim{% endif %}</div></div>{% endfor %}</details>
+  {% else %}<p class="small muted" style="margin-bottom:0">No evidence attached.</p>{% endif %}
+</div>
+{% else %}<div class="card empty">No findings here yet. Ask Claude to run an insight pass on a batch of posts.</div>{% endfor %}
 {% endblock %}

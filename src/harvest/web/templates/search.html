@@ -1,7 +1,29 @@
 {% extends "base.html" %}{% block title %}Search · reddit-harvest{% endblock %}
-{% block content %}<h1>Search</h1><form class="row" method="get" action="/search"><label style="flex:1">Full-text search over stored {{ kind }}<input type="search" name="q" value="{{ q }}" autofocus></label>
-<label>In<select name="kind"><option value="posts" {{ 'selected' if kind == 'posts' }}>posts</option><option value="comments" {{ 'selected' if kind == 'comments' }}>comments</option></select></label><button class="primary">Search</button></form>
-{% if err %}<div class="notice" style="margin-top:12px">{{ err }}</div>{% endif %}
-{% if q %}<h2>{{ items|length }} result{{ 's' if items|length != 1 }}</h2><div class="card" style="padding:4px 8px"><table>
-{% for i in items %}<tr><td>{% if kind == 'posts' %}<a href="/post/{{ i.id }}">{{ i.title or '(no title)' }}</a><div class="small muted">r/{{ i.subreddit }} · {{ i.created }} · {{ i.score }} score · {{ i.num_comments }} comments</div>{% if i.snippet %}<div class="small body">{{ i.snippet|snippet(240) }}</div>{% endif %}
-{% else %}<a href="/post/{{ i.post_id }}">comment {{ i.id }}</a><div class="small muted">{{ i.author }} · score {{ i.score }}</div><div class="small body">{{ (i.body or '')|snippet(300) }}</div>{% endif %}</td></tr>{% else %}<tr><td class="muted">No matches.</td></tr>{% endfor %}</table></div>{% endif %}{% endblock %}
+{% block content %}
+<h1 style="margin-bottom:14px">Search</h1>
+<form class="filters" method="get" action="/search">
+<label class="field search"><span>Words to find (quote a phrase to match it exactly)</span><input type="search" name="q" value="{{ q }}" placeholder="e.g. &quot;human made&quot; etsy" autofocus></label>
+{% call m.field('In') %}<select name="kind">{% for v, l in [('posts','posts'),('comments','comments'),('findings','findings and ideas')] %}<option value="{{ v }}" {{ 'selected' if v == kind }}>{{ l }}</option>{% endfor %}</select>{% endcall %}
+{% call m.field('Project') %}<select name="project"><option value="">any</option>{% for p in projects %}<option value="{{ p.id }}" {{ 'selected' if p.id == project_id }}>{{ p.name }}</option>{% endfor %}</select>{% endcall %}
+{% call m.field('Subreddit') %}<input type="text" name="sub" value="{{ sub }}" placeholder="any" style="width:140px">{% endcall %}
+{% call m.field('Tag (posts only)') %}<select name="tag"><option value="">any</option>{% for t in all_tags %}<option {{ 'selected' if t.name == tag }}>{{ t.name }}</option>{% endfor %}</select>{% endcall %}
+<button class="primary">Search</button></form>
+{% if res.error %}<div class="notice">{{ res.error }}</div>{% endif %}
+{% if q %}
+{% if kind == 'findings' %}
+<h2 style="margin-top:0">Findings <span class="muted small">{{ fi.findings|length }}</span></h2><div class="card flush">{% for f in fi.findings %}<div class="row-item noselect"><div class="ttl"><a href="/p/{{ f.project_id }}/findings#f{{ f.id }}">{{ f.title }}</a></div><div class="gap"><span class="badge b-{{ f.type }}">{{ f.type }}</span>{{ m.badge(f.status) }}</div></div>{% else %}<div class="empty">No findings match.</div>{% endfor %}</div>
+<h2>Ideas <span class="muted small">{{ fi.ideas|length }}</span></h2><div class="card flush">{% for i in fi.ideas %}<div class="row-item noselect"><div class="ttl"><a href="/idea/{{ i.id }}">{{ i.title }}</a></div><div class="gap">{{ m.badge(i.status) }}<span class="score">{{ '%.0f'|format(i.total_score) if i.total_score is not none else '–' }}</span></div></div>{% else %}<div class="empty">No ideas match.</div>{% endfor %}</div>
+{% else %}
+<div class="small muted" style="margin-bottom:8px">{{ '{:,}'.format(res.total) }} {{ kind }} match{% if res.total > per %} · page {{ page }} of {{ ((res.total + per - 1) // per) }}{% endif %}</div>
+<div class="card flush">{% for r in res.rows %}
+<div class="row-item noselect"><div>
+{% if kind == 'posts' %}<div class="ttl"><a href="/post/{{ r.id }}">{{ r.title or '(no title)' }}</a> {% if r.is_removed %}<span class="badge b-rejected">removed</span>{% endif %}</div>
+<div class="meta"><a href="/r/{{ r.subreddit }}">r/{{ r.subreddit }}</a> · {{ r.created_utc|day }} · {{ r.num_comments or 0 }} comments</div>
+{% else %}<div class="ttl"><a href="/post/{{ r.post_id }}">{{ r.post_title or '(no title)' }}</a></div><div class="meta"><a href="/r/{{ r.subreddit }}">r/{{ r.subreddit }}</a> · comment from {{ r.created_utc|day }} · {{ r.score if r.score is not none else '–' }} points</div>{% endif %}
+<div class="sn hl" style="-webkit-line-clamp:3">{{ r.snip|hl }}</div></div></div>
+{% else %}<div class="empty">Nothing matches. Only locally stored items are searched, so sync more history first if you expect hits.</div>{% endfor %}</div>
+<div class="pager">{% set qs = 'q=' ~ (q|urlencode) ~ '&kind=' ~ kind ~ '&project=' ~ (project_id or '') ~ '&sub=' ~ (sub|urlencode) ~ '&tag=' ~ (tag|urlencode) %}
+{% if page > 1 %}<a class="btn" href="/search?{{ qs }}&page={{ page - 1 }}">Previous</a>{% endif %}{% if page * per < res.total %}<a class="btn" href="/search?{{ qs }}&page={{ page + 1 }}">Next</a>{% endif %}</div>
+{% endif %}
+{% else %}<div class="card empty">Search every stored post and comment, or Claude's findings and ideas.</div>{% endif %}
+{% endblock %}

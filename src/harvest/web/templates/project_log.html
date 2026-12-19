@@ -1,5 +1,8 @@
 {% extends "project_base.html" %}{% block body %}
-<div class="split"><div><h2 style="margin-top:0">Activity</h2><div class="card"><ul class="plain small">{% for e in activity %}<li><span class="muted">{{ e.ts|when }}</span> · {{ e.actor or '?' }} · {{ e.what }}{% if e.detail %} <span class="muted">— {{ e.detail }}</span>{% endif %}</li>{% else %}<li class="muted">Nothing yet.</li>{% endfor %}</ul></div></div>
-<div><h2 style="margin-top:0">Summary versions</h2>{% for s in summaries %}<details class="card" {{ 'open' if loop.first }}><summary>v{{ s.version }} · {{ s.created_at|when }} · {{ s.created_by }}</summary><div class="md small">{{ s.summary_md|md }}</div></details>{% else %}<div class="card muted small">No summaries yet.</div>{% endfor %}
-<h2>Notes</h2>{% for n in notes %}<details class="card"><summary>{{ n.title or 'Note' }} · {{ n.created_at|when }}</summary><div class="md small">{{ n.body_md|md }}</div></details>{% else %}<div class="card muted small">No notes.</div>{% endfor %}</div></div>
-{% endblock %}
+<div class="main2">
+<div><h2 style="margin-top:0">Activity</h2><div class="card"><ul class="plain small">
+{% for e in activity %}<li><span class="muted">{{ e.ts|when }}</span> · <b>{{ e.actor }}</b> · {{ e.what }}{% if e.detail %}<div class="muted">{{ e.detail|snippet(240) }}</div>{% endif %}</li>{% else %}<li class="muted">Nothing yet.</li>{% endfor %}</ul></div></div>
+<div>
+<h2 style="margin-top:0">Notes</h2>{% for n in notes %}<div class="card"><div class="hd"><h3>{{ n.title or 'Note' }}</h3><span class="muted small right">{{ n.created_at|when }}</span></div><div class="md">{{ n.body_md|md }}</div></div>{% else %}<div class="card empty">No notes.</div>{% endfor %}
+<h2>Summary history</h2>{% for s in summaries %}<details class="card"><summary>v{{ s.version }} · {{ s.created_at|when }} · by {{ s.created_by }}</summary><div class="md" style="margin-top:8px">{{ s.summary_md|md }}</div></details>{% else %}<div class="card empty">No summaries.</div>{% endfor %}
+</div></div>{% endblock %}

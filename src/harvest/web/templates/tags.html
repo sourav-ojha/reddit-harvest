@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block title %}Tags · reddit-harvest{% endblock %}
+{% block content %}
+<div class="gap" style="margin-bottom:14px"><h1>Tags</h1><span class="muted small">{{ tags|length }} tags · rename to fix spelling, or rename onto an existing tag to merge them</span></div>
+<div class="card flush"><table><tr><th>Tag</th><th class="num">Posts</th><th class="num">Comments</th><th class="num">Findings</th><th class="num">Ideas</th><th>Rename or merge into</th><th></th></tr>
+{% for t in tags %}<tr><td><a class="chip" href="/tag/{{ t.name|urlencode }}">{{ t.name }}</a></td><td class="num">{{ t.posts or 0 }}</td><td class="num">{{ t.comments or 0 }}</td><td class="num">{{ t.findings or 0 }}</td><td class="num">{{ t.ideas or 0 }}</td>
+<td><form class="inline" method="post" action="/tags/rename">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="/tags"><input type="hidden" name="old" value="{{ t.name }}"><input type="text" name="new" list="taglist" placeholder="new name" maxlength="40" style="width:170px" aria-label="New name"><button class="sm">Rename</button></form></td>
+<td>{{ m.act('/tags/delete', 'Delete', csrf, '/tags', 'sm danger', 'Delete tag ' ~ t.name ~ ' from every item? The items themselves stay.', name=t.name) }}</td></tr>
+{% else %}<tr><td colspan="7" class="empty">No tags yet. Claude adds them while reviewing posts, and you can add them on any post.</td></tr>{% endfor %}</table></div>
+<datalist id="taglist">{% for t in tags %}<option value="{{ t.name }}">{% endfor %}</datalist>
+{% endblock %}

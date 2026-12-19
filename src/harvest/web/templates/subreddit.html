@@ -1,0 +1,27 @@
+{% extends "base.html" %}{% block title %}r/{{ d.stats.display or d.name }} · reddit-harvest{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="/subreddits">Subreddits</a> / r/{{ d.stats.display or d.name }}</div>
+<div class="phead"><div class="title"><div class="gap"><h1>r/{{ d.stats.display or d.name }}</h1>{% if d.meta and d.meta.subscribers %}<span class="muted">{{ '{:,}'.format(d.meta.subscribers) }} members</span>{% endif %}</div>
+{% if d.meta and d.meta.public_description %}<p class="goal">{{ d.meta.public_description|snippet(300) }}</p>{% endif %}</div>
+<a class="btn" href="https://www.reddit.com/r/{{ d.name }}/" target="_blank" rel="noopener noreferrer">Open on Reddit</a></div>
+<div class="grid g4" style="margin:16px 0">
+<div class="stat"><b>{{ '{:,}'.format(d.stats.posts or 0) }}</b><span>posts stored</span></div>
+<div class="stat"><b>{{ ((d.stats.removed or 0) / d.stats.posts)|pct if d.stats.posts else '–' }}</b><span>removed or deleted</span></div>
+<div class="stat"><b>{{ d.classified.reviewed or 0 }}</b><span>reviewed by Claude</span></div>
+<div class="stat"><b>{{ d.classified.positives or 0 }}{% if d.signal is not none %} <span class="muted" style="font-size:14px">{{ d.signal|pct }}</span>{% endif %}</b><span>pain points</span></div></div>
+<p class="small muted">Stored range: {{ d.stats.oldest|day if d.stats.oldest else '–' }} to {{ d.stats.newest|day if d.stats.newest else '–' }}.{% if d.watch %} Watch <b>{{ d.watch.name }}</b> is {{ 'on' if d.watch.enabled else 'off' }}.{% endif %}</p>
+<div class="main2">
+<div>
+{% if pains %}<h2 style="margin-top:0">Pain points found here</h2><div class="card flush">{% for p in pains %}<div class="row-item noselect"><div><div class="ttl"><a href="/post/{{ p.id }}">{{ p.title or '(no title)' }}</a></div><div class="meta">{{ p.created_utc|day }} · {{ p.num_comments or 0 }} comments</div></div><span class="badge b-pain">pain {{ p.pain_score|round|int if p.pain_score is not none }}</span></div>{% endfor %}</div>{% endif %}
+<h2 {% if not pains %}style="margin-top:0"{% endif %}>Most discussed posts</h2><div class="card flush">{% for p in top %}<div class="row-item noselect"><div><div class="ttl"><a href="/post/{{ p.id }}">{{ p.title or '(no title)' }}</a> {% if p.is_removed %}<span class="badge b-rejected">removed</span>{% endif %}</div><div class="meta">{{ p.created_utc|day }} · {{ p.score if p.score is not none else '–' }} points · {{ p.num_comments or 0 }} comments</div></div></div>{% else %}<div class="empty">No posts stored.</div>{% endfor %}</div>
+</div>
+<div>
+<div class="card"><div class="hd"><h3>Used in projects</h3></div>
+{% for pr in d.projects %}<div class="small" style="padding:6px 0;border-bottom:1px solid var(--line)"><a href="/p/{{ pr.id }}/sources"><b>{{ pr.name }}</b></a> {{ m.badge(pr.role) }}{% if pr.why %}<div class="muted">{{ pr.why }}</div>{% endif %}</div>{% else %}<p class="muted small" style="margin-top:0">Not used in any project yet.</p>{% endfor %}
+{% set avail = projects|rejectattr('id', 'in', member)|list %}{% if avail %}<form class="form-stack" style="margin-top:14px" method="post" action="/r/{{ d.name }}/add">{{ m.csrf(csrf) }}<input type="hidden" name="next" value="/r/{{ d.name }}">
+{% call m.field('Add to project') %}<select name="project">{% for pr in avail %}<option value="{{ pr.id }}">{{ pr.name }}</option>{% endfor %}</select>{% endcall %}
+{% call m.field('Role') %}<select name="role">{% for r in roles %}<option>{{ r }}</option>{% endfor %}</select>{% endcall %}
+{% call m.field('Why') %}<input type="text" name="why" maxlength="400" placeholder="reason (required for rejected)">{% endcall %}
+<div><button class="primary">Add</button></div></form>{% else %}<p class="small muted" style="margin-bottom:0">Already in every project.</p>{% endif %}</div>
+{% if not d.watch %}<div class="card"><div class="hd"><h3>Keep it fresh</h3></div><p class="small muted" style="margin-top:0">A watch re-syncs the last days of this subreddit whenever the worker runs.</p>{{ m.act('/r/' ~ d.name ~ '/watch', 'Add 30-day watch', csrf, '/r/' ~ d.name, 'primary') }}</div>{% endif %}
+</div></div>{% endblock %}

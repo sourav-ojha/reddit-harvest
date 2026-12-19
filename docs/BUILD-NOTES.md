@@ -144,10 +144,29 @@ Plan: [PLAN-v2-research-workspace.md](PLAN-v2-research-workspace.md).
 - Bugs found by tests while building: invalid due dates raised instead of returning an error; ideas created with a project
   name had no `project_id` (so merges missed them); the markdown link renderer had the wrong signature, which would have crashed
   any page whose summary contained a normal link.
-- Not built yet (plan phases C and D): trends charts, entity/competitor map, weekly digest, export, subreddit yield history,
-  a seeded-thread detector, comment-level insights.
+
+## v2 phases C and D: boards, search, trends, market map, export (2026-12-19)
+- **UX pass after feedback** (info not displayed well, small inputs, unreadable content): new stylesheet with one control size
+  and a real layout grid; sources are cards (role, reason and stats readable, reason is a textarea), long lists are rows not
+  8-column tables, tabs, filters bars, comfortable reading widths. Verified in the browser at desktop width.
+- **Migration 004**: `entities` and `entity_mentions` (tool, competitor, price, persona, term). Mentions must cite stored items;
+  quotes are verified like finding evidence.
+- **6 new MCP tools** (53 total): `project_digest`, `rising_terms`, `project_report`, `entity_add_mentions`, `entity_list`,
+  `finding_promote_to_idea`. The service also gained tag rename/merge/delete and a "worth acting on" toggle.
+- **Rising terms are deliberately conservative**: only sources with at least 20 stored posts in both the recent and the baseline
+  window are compared (others are listed as excluded), otherwise a source whose history starts yesterday makes every common
+  word look like it is surging. Single words need more occurrences than phrases. On small data the result is still noisy, so
+  the UI calls them leads, not conclusions. Windows end at the newest stored post because the archive lags.
+- **Charts are server-rendered SVG** (no JavaScript, no CDN), which keeps the strict CSP.
+- **Exports**: markdown report and digest, CSV of posts. CSV cells starting with `=`, `+`, `-`, `@` are prefixed with `'` so a
+  spreadsheet cannot run them as formulas. Reports contain no usernames.
+- **Security follow-up**: the `/raw` Datasette mount used to skip all security headers; it now gets `X-Frame-Options: DENY` and
+  `frame-ancestors 'none'` (only the strict CSP stays off, because Datasette uses inline scripts). Test added.
+- Seeded-thread signal: the post page warns when the original poster wrote 30% or more of at least 8 stored comments.
+- Still not built: seeded-thread detection inside `get_unclassified`, recall audit of auto-skipped posts, label spot-check
+  queue, clustering of similar pain points, comment-level insights, scheduled playbooks, non-Reddit sources.
 
 ## Known gaps
 - Classification of comments is supported by the schema (`item_kind='comment'`) but there is no comment batch tool yet.
-- Dashboard actions are plain forms (Datasette); a richer UI (stage B) would give bulk review, clusters and charts.
+- Dashboard has no drag-and-drop (idea stage is a dropdown) and no clustering view; charts are static SVG without zoom.
 - Classification quality (Claude's labels) has not been evaluated; keep human review (`review_label`) on top picks.

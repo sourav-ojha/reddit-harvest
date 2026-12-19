@@ -1,22 +1,32 @@
 {% extends "base.html" %}{% block title %}Projects · reddit-harvest{% endblock %}
 {% block content %}
-<div style="display:flex;align-items:baseline;gap:12px"><h1>Projects</h1><span class="muted small">{{ store.posts }} posts · {{ store.comments }} comments · {{ store.subreddits }} subreddits stored</span></div>
+<div class="gap" style="margin-bottom:16px"><h1>Projects</h1><span class="muted small">{{ '{:,}'.format(store.posts) }} posts · {{ '{:,}'.format(store.comments) }} comments · {{ store.subreddits }} subreddits stored locally</span></div>
 {% set a = attention %}
 {% if a.failed_watches or a.overdue_actions or a.pending_requests or a.new_findings %}
-<div class="card"><h3>Needs attention</h3><ul class="plain attn small">
-{% for w in a.failed_watches %}<li><span class="badge b-rejected">sync</span> watch <b>{{ w.name }}</b>: {{ w.last_status }} {{ w.last_error or '' }} <a href="/sync">details</a></li>{% endfor %}
-{% for x in a.overdue_actions %}<li><span class="badge b-rejected">overdue</span> <a href="/p/{{ x.project_id }}/actions">{{ x.title }}</a> <span class="muted">({{ x.project }}, due {{ x.due|day }})</span></li>{% endfor %}
-{% for r in a.pending_requests %}<li><span class="badge b-new">queued</span> {{ r.kind }} request #{{ r.id }} from {{ r.created_by }}, {{ r.created_at|ago(now) }}: waiting for Claude or the worker</li>{% endfor %}
+<div class="card"><div class="hd"><h3>Needs attention</h3></div><ul class="plain small">
+{% for w in a.failed_watches %}<li><span class="badge b-rejected">sync</span> Watch <b>{{ w.name }}</b>: {{ w.last_status }} {{ w.last_error or '' }} <a href="/sync">details</a></li>{% endfor %}
+{% for x in a.overdue_actions %}<li><span class="badge b-overdue">overdue</span> <a href="/p/{{ x.project_id }}/actions">{{ x.title }}</a> <span class="muted">({{ x.project }}, due {{ x.due|day }})</span></li>{% endfor %}
+{% for r in a.pending_requests %}<li><span class="badge b-new">queued</span> {{ r.kind }} request #{{ r.id }} from {{ r.created_by }}, {{ r.created_at|ago(now) }}. Waiting for Claude or the worker.</li>{% endfor %}
 {% for f in a.new_findings %}<li><span class="badge b-new">review</span> <a href="/p/{{ f.project_id }}/findings?status=new">{{ f.title }}</a> <span class="muted">({{ f.project }})</span></li>{% endfor %}
 </ul></div>{% endif %}
+<div class="main2">
+<div>
 {% for p in projects %}
-<div class="card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h3 style="margin:0;font-size:17px"><a href="/p/{{ p.id }}">{{ p.name }}</a></h3>{{ m.badge(p.status) }}<span class="muted small right">last activity {{ (p.last_activity or p.updated_at)|ago(now) }}</span></div>
-{% if p.goal %}<p class="muted small" style="margin:4px 0">{{ p.goal }}</p>{% endif %}
-{% if p.summary_snippet %}<p style="margin:8px 0">{{ p.summary_snippet }}</p>{% else %}<p class="muted small">No summary yet. Ask Claude to write one.</p>{% endif %}
-<div class="small muted"><a href="/p/{{ p.id }}/sources">{{ p.sources }} sources</a> · <a href="/p/{{ p.id }}/findings">{{ p.findings }} findings</a> · <a href="/p/{{ p.id }}/actions">{{ p.open_actions }} open actions</a> · {{ p.ideas }} ideas</div></div>
-{% else %}<div class="card"><p>No projects yet. Ask Claude to start one (project_create), or create one here.</p></div>{% endfor %}
-<div class="split"><div><h2>Recent activity</h2><div class="card"><ul class="plain small">
-{% for e in activity %}<li><span class="muted">{{ e.ts|ago(now) }}</span> · <a href="/p/{{ e.project_id }}/log">{{ e.project }}</a> · {{ e.what }}{% if e.detail %} <span class="muted">— {{ e.detail|snippet(90) }}</span>{% endif %}</li>{% else %}<li class="muted">Nothing yet.</li>{% endfor %}</ul></div></div>
-<div><h2>New project</h2><div class="card"><form class="row" method="post" action="/projects/new">{{ m.csrf(csrf) }}
-<label>Name<input type="text" name="name" maxlength="80" required></label><label style="flex:1">Goal<input type="text" name="goal" maxlength="300"></label><button class="primary">Create</button></form></div></div></div>
+<div class="card">
+  <div class="gap"><h3 style="font-size:17px;margin:0"><a href="/p/{{ p.id }}">{{ p.name }}</a></h3>{{ m.badge(p.status) }}<span class="muted small right">last activity {{ (p.last_activity or p.updated_at)|ago(now) }}</span></div>
+  {% if p.goal %}<p class="muted small" style="margin:6px 0 0">{{ p.goal }}</p>{% endif %}
+  {% if p.summary_snippet %}<p style="margin:10px 0">{{ p.summary_snippet }}</p>{% else %}<p class="muted small" style="margin:10px 0">No summary yet. Ask Claude to write one.</p>{% endif %}
+  <div class="gap small"><a class="chip" href="/p/{{ p.id }}/sources">{{ p.sources }} sources</a><a class="chip" href="/p/{{ p.id }}/findings">{{ p.findings }} findings</a><a class="chip" href="/p/{{ p.id }}/ideas">{{ p.ideas }} ideas</a><a class="chip" href="/p/{{ p.id }}/actions">{{ p.open_actions }} open actions</a></div>
+</div>
+{% else %}<div class="card empty">No projects yet. Create one on the right, or ask Claude to start one.</div>{% endfor %}
+</div>
+<div>
+<div class="card"><div class="hd"><h3>New project</h3></div>
+<form class="form-stack" method="post" action="/projects/new">{{ m.csrf(csrf) }}
+{% call m.field('Name') %}<input type="text" name="name" maxlength="80" required placeholder="e.g. micro-app-ideas">{% endcall %}
+{% call m.field('Goal (what do you want to find out?)') %}<textarea name="goal" maxlength="600" rows="3"></textarea>{% endcall %}
+<div><button class="primary">Create project</button></div></form></div>
+<div class="card"><div class="hd"><h3>Recent activity</h3></div><ul class="plain small">
+{% for e in activity %}<li><span class="muted">{{ e.ts|ago(now) }}</span> · <a href="/p/{{ e.project_id }}/log">{{ e.project }}</a><br>{{ e.what }}{% if e.detail %} <span class="muted">— {{ e.detail|snippet(90) }}</span>{% endif %}</li>{% else %}<li class="muted">Nothing yet.</li>{% endfor %}</ul></div>
+</div></div>
 {% endblock %}

@@ -1,0 +1,40 @@
+{% extends "project_base.html" %}{% block body %}
+<div class="gap" style="margin-bottom:14px"><span class="small muted">Chart window</span>
+{% for d in [30, 60, 90, 180] %}<a class="btn sm {{ 'primary' if d == days }}" href="?days={{ d }}&digest={{ digest_days }}">{{ d }} days</a>{% endfor %}
+<span class="small muted right">Windows end at the newest stored post ({{ t.anchor|day }}), because the archives lag.</span></div>
+
+<div class="card"><div class="hd"><h3>Posts per day</h3><span class="small muted">blue: posts stored · green: of those, pain points</span></div>
+{{ bar_chart(t.series) }}</div>
+
+<div class="main2">
+<div>
+<div class="card"><div class="hd"><h3>Pain-point rate by source, per week</h3></div>
+{% if signal %}<div style="overflow-x:auto"><table class="small"><tr><th>Source</th>{% for w in weeks %}<th class="num">{{ w|mmdd }}</th>{% endfor %}</tr>
+{% for sub, byweek in signal.items() %}<tr><td><a href="/r/{{ sub }}">r/{{ sub }}</a></td>{% for w in weeks %}{% set c = byweek.get(w) %}<td class="num">{% if c %}<span title="{{ c.positives }} of {{ c.reviewed }} reviewed">{{ c.positives }}/{{ c.reviewed }}</span>{% else %}<span class="faint">·</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}</table></div>
+<p class="small muted" style="margin-bottom:0">Pain points over reviewed posts, by the week the post was written. Only posts Claude has reviewed are counted.</p>
+{% else %}<p class="muted small" style="margin:0">No reviewed posts in this window yet.</p>{% endif %}</div>
+
+<div class="card"><div class="hd"><h3>Tag counts per week</h3></div>
+{% if tagrows %}<div style="overflow-x:auto"><table class="small"><tr><th>Tag</th>{% for w in weeks %}<th class="num">{{ w|mmdd }}</th>{% endfor %}</tr>
+{% for name, byweek in tagrows.items() %}<tr><td><a class="chip" href="/p/{{ project.id }}/posts?tag={{ name|urlencode }}">{{ name }}</a></td>{% for w in weeks %}<td class="num">{{ byweek.get(w) or '·' }}</td>{% endfor %}</tr>{% endfor %}</table></div>
+{% else %}<p class="muted small" style="margin:0">No tagged posts in this window yet. Claude tags posts while reviewing them.</p>{% endif %}</div>
+</div>
+
+<div>
+<div class="card"><div class="hd"><h3>Rising terms</h3></div>
+{% set r = t.rising %}
+{% if r.terms %}<ul class="plain small">{% for x in r.terms %}<li class="gap"><span><b>{{ x.term }}</b></span><span class="muted right">{{ x.recent }} posts now, {{ x.before }} before · ×{{ x.ratio }}</span></li>{% endfor %}</ul>
+<p class="small muted" style="margin:10px 0 0">{{ r.window }}. Compared across {{ r.used|length }} source(s){% if r.excluded %}; left out for too little history: {% for e in r.excluded %}r/{{ e.subreddit }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}. Leads, not conclusions.</p>
+{% else %}<p class="muted small" style="margin:0">{{ r.note or 'Nothing is clearly rising.' }}{% if r.excluded %} Left out for too little history: {% for e in r.excluded %}r/{{ e.subreddit }}{{ ', ' if not loop.last }}{% endfor %}.{% endif %}</p>{% endif %}</div>
+</div></div>
+
+<div class="card"><div class="hd"><h3>Digest</h3>
+<span class="right gap small muted">Last {% for d in [7, 14, 30] %}<a class="btn sm {{ 'primary' if d == digest_days }}" href="?days={{ days }}&digest={{ d }}">{{ d }} days</a>{% endfor %}<a class="btn sm" href="/p/{{ project.id }}/digest.md?days={{ digest_days }}">Download</a></span></div>
+<p class="small muted" style="margin-top:0">{{ digest.window }}</p>
+<div class="grid g3">
+<div><h3>New posts per source</h3><ul class="plain small">{% for s in digest.per_source %}<li><a href="/r/{{ s.subreddit }}">r/{{ s.subreddit }}</a> <span class="muted right">{{ s.posts }} ({{ s.removed }} removed)</span></li>{% else %}<li class="muted">None.</li>{% endfor %}</ul><p class="small muted">{{ digest.unreviewed_new_posts }} new posts unreviewed.</p></div>
+<div><h3>Findings and actions</h3><ul class="plain small">{% for f in digest.new_findings %}<li><span class="badge b-{{ f.type }}">{{ f.type }}</span> {{ f.title|snippet(70) }}</li>{% endfor %}{% for a in digest.actions_done %}<li><span class="badge b-done">done</span> {{ a|snippet(70) }}</li>{% endfor %}{% for a in digest.overdue_actions %}<li><span class="badge b-overdue">overdue</span> {{ a|snippet(70) }}</li>{% endfor %}{% for a in digest.due_next_7_days %}<li><span class="badge b-todo">due soon</span> {{ a|snippet(70) }}</li>{% endfor %}
+{% if not (digest.new_findings or digest.actions_done or digest.overdue_actions or digest.due_next_7_days) %}<li class="muted">Nothing changed.</li>{% endif %}</ul></div>
+<div><h3>Strongest new posts</h3><ul class="plain small">{% for p in digest.top_posts[:6] %}<li><a href="/post/{{ p.id }}">{{ p.title|snippet(80) }}</a><div class="muted">r/{{ p.subreddit }} · {{ p.comments or 0 }} comments{% if p.pain_score is not none %} · pain {{ p.pain_score|round|int }}{% endif %}</div></li>{% else %}<li class="muted">None.</li>{% endfor %}</ul></div>
+</div></div>
+{% endblock %}

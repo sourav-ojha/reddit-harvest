@@ -4,7 +4,7 @@ Local-first Reddit research store for use with Claude. Fetches **public archive 
 no Reddit API key, no login, no contact with reddit.com), stores it in SQLite, and exposes it through:
 
 - an **MCP server** (for Claude) — `harvest mcp`
-- a **dashboard** (Datasette, read-only) — `harvest dashboard`
+- a **dashboard** (project workspace with boards, trends, search and exports) — `harvest dashboard`
 - a **CLI** — `harvest --help`
 
 Plan and rationale: [docs/PLAN.md](docs/PLAN.md). First use case (mining product ideas / user pain points):
@@ -26,11 +26,13 @@ uv run pytest                # offline tests
 claude mcp add reddit-harvest -- /ABSOLUTE/PATH/TO/reddit-harvest/.venv/bin/harvest mcp
 ```
 
-47 tools. **Start a session with `project_list` then `project_brief(project)`**: it returns the goal, latest summary,
+53 tools. **Start a session with `project_list` then `project_brief(project)`**: it returns the goal, latest summary,
 sources (core / candidate / rejected, with the reason and live yield), findings, open actions, ideas and next steps.
 - Research: `find_subreddits`, `search_posts`, `get_post`, `fetch_comments`, `search_local`, `query_local` (read-only SQL), `source_status`.
 - Project memory: `project_create/update/list/get/brief/next_steps`, `project_add_subreddits`, `project_sources`,
   `project_set_summary`, `project_add_items`, `project_note`.
+- Phase D: `project_digest` (what changed), `rising_terms`, `project_report` (markdown), `entity_add_mentions` / `entity_list`
+  (competitors, tools, prices), `finding_promote_to_idea`.
 - Insights (the valuable output): `save_insights` (takeaway + verified quote per item), `tag_items`, `list_tags`,
   `finding_add/update/get` (a takeaway with support and counter evidence), `action_add/update/list`.
 - Classification (Claude is the classifier): `get_pending_requests`, `get_unclassified`, `mark_skipped`,
@@ -48,12 +50,22 @@ uv run harvest dashboard      # http://127.0.0.1:8001   (raw SQL browser at /raw
 
 - **Projects** home: cards with goal and summary, "needs attention" (failed syncs, overdue actions, queued requests,
   findings to review), activity feed, new project.
-- **Project** pages: Overview (summary, key findings, open questions, next steps, "Queue for Claude" box), Sources (role
-  and reason per subreddit, live yield, add watch / sync now), Posts (filter by subreddit, tag, review state, text; takeaways
-  and tags inline), Findings and ideas (evidence with verified quotes, confirm / reject), Actions (board, add, due dates),
-  Log and notes (activity timeline, summary versions).
-- **Post** page: full text, comments, editable tags, Claude's takeaway, classification, findings that cite it.
-- Subreddits, Search, Sync and health. `uv run harvest dashboard-raw` runs the original Datasette dashboard on its own.
+- **Project** pages, one tab each:
+  - Overview: summary (editable, versioned), key findings, open questions, next steps, "Queue for Claude" box.
+  - Sources: one card per subreddit with role, reason, live yield, watch and sync controls.
+  - Posts: filter by subreddit, tag, review state, text; select several to tag or mark "worth acting on"; CSV download.
+  - Findings: evidence with verified quotes, confirm / reject, turn into an idea.
+  - Ideas: board by stage (new, validating, building, shipped, dropped) with scores.
+  - Actions: grouped by state with due dates, owner and links to findings and ideas.
+  - Trends and digest: posts-per-day chart, pain-point rate per source per week, tag counts, rising terms, and a
+    "what changed in the last 7/14/30 days" digest (downloadable).
+  - Market map: competitors, tools, prices and personas people mention, each with quotes and sentiment.
+  - Log and notes: activity timeline, summary versions. "Export report" gives a one-page markdown report.
+- **Post** page: full text, comments (OP marked, seeded-thread warning), editable tags, Claude's takeaway, classification.
+- **Subreddits** explorer (sort by posts, signal, recency; see where each is used) with a page per subreddit and
+  one-click "add to project" and "add watch". **Tags** (rename, merge, delete). **Search** over posts, comments, findings
+  and ideas with project, subreddit and tag filters and highlighted matches. **Sync and health**.
+- `uv run harvest dashboard-raw` runs the original Datasette dashboard on its own; it is also at `/raw`.
 
 Security: loopback only unless `--allow-remote`; Host header check, CSRF token on every write, strict CSP, no external
 scripts or fonts. Reddit text is always escaped; Claude's markdown is sanitised (no raw HTML, no images, http/https links only).

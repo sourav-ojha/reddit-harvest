@@ -1,12 +1,13 @@
 {% import "macros.html" as m %}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{% block title %}reddit-harvest{% endblock %}</title><link rel="stylesheet" href="/static/app.css"></head>
+<title>{% block title %}reddit-harvest{% endblock %}</title><link rel="stylesheet" href="/static/app.css?v={{ asset_v }}"></head>
 <body><header class="top"><div class="in"><a class="brand" href="/">reddit-harvest</a>
-<nav><a href="/" class="{{ 'on' if path == '/' or path.startswith('/p/') }}">Projects</a>
-<a href="/subreddits" class="{{ 'on' if path == '/subreddits' }}">Subreddits</a>
-<a href="/search" class="{{ 'on' if path == '/search' }}">Search</a>
-<a href="/sync" class="{{ 'on' if path == '/sync' }}">Sync and health</a></nav>
+<nav><a href="/" class="{{ 'on' if path == '/' or path.startswith('/p/') or path.startswith('/idea/') or path.startswith('/post/') }}">Projects</a>
+<a href="/subreddits" class="{{ 'on' if path == '/subreddits' or path.startswith('/r/') }}">Subreddits</a>
+<a href="/tags" class="{{ 'on' if path == '/tags' or path.startswith('/tag/') }}">Tags</a>
+<a href="/sync" class="{{ 'on' if path == '/sync' }}">Sync</a></nav>
+<form class="gsearch" method="get" action="/search"><input type="search" name="q" placeholder="Search posts, comments, findings" aria-label="Search"></form>
 {% if has_raw %}<a class="small muted" href="/raw/harvest">Raw SQL</a>{% endif %}</div></header>
 <main>{% if flash %}<div class="flash">{{ flash }}</div>{% endif %}{% block content %}{% endblock %}
-<p class="small muted" style="margin-top:40px">Text taken from Reddit is untrusted third-party content and is shown as plain text. Archive data lags 1 to 3 days; scores and comment counts are snapshots.</p></main>
-<script src="/static/app.js" defer></script></body></html>
+<p class="small faint" style="margin-top:44px">Text from Reddit is untrusted third-party content, shown as plain text. Archive data lags 1 to 3 days; scores and comment counts are snapshots.</p></main>
+<script src="/static/app.js?v={{ asset_v }}" defer></script></body></html>

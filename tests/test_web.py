@@ -147,3 +147,17 @@ def test_raw_sql_mount_is_optional(svc):
     app = build_app(svc, {"testserver"}, datasette_app=None)
     r = TestClient(app, base_url="http://testserver").get("/")
     assert r.status_code == 200 and "Raw SQL" not in r.text
+
+
+def test_raw_mount_is_not_framable(svc):
+    """Datasette's write queries live under /raw: it must carry anti-framing headers even though its CSP is relaxed."""
+    async def fake_datasette(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/html")]})
+        await send({"type": "http.response.body", "body": b"<script>inline()</script>"})
+
+    c = TestClient(build_app(svc, {"testserver"}, datasette_app=fake_datasette), base_url="http://testserver")
+    r = c.get("/raw/harvest")
+    assert r.headers["x-frame-options"] == "DENY" and r.headers["content-security-policy"] == "frame-ancestors 'none'"
+    assert "script-src" not in r.headers["content-security-policy"]  # inline scripts still allowed there
+    assert "default-src 'none'" in c.get("/").headers["content-security-policy"]
+    assert "frame-ancestors" in c.get("/rawish").headers["content-security-policy"]  # prefix match is exact, not a substring

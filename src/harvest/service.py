@@ -18,6 +18,7 @@ from .core.models import Routed
 from .core.router import Router
 from .normalize import normalize_comment, normalize_post, normalize_subreddit, reddit_url
 from .sources.arctic import ArcticShift
+from .service_insights import InsightsService
 from .service_p35 import Phase35Service
 from .service_ws import WorkspaceService
 from .store.repo_ws import norm_sub
@@ -28,7 +29,7 @@ from .timeutil import iso, parse_when
 DAY = 86400
 
 
-class HarvestService(Phase35Service, WorkspaceService):
+class HarvestService(Phase35Service, WorkspaceService, InsightsService):
     def __init__(
         self,
         settings: Settings | None = None,

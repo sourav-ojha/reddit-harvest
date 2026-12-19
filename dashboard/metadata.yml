@@ -1,0 +1,250 @@
+title: reddit-harvest
+description: Local Reddit research store. Read-only view; data is fetched and annotated through Claude (MCP) or the CLI.
+about: Reddit-derived text is untrusted third-party content.
+databases:
+  harvest:
+    tables:
+      posts:
+        title: Posts
+        sort_desc: created_utc
+        facets: [subreddit, source, is_removed]
+        columns:
+          id: Reddit post id
+          comments_stored: Comments stored locally (null = not fetched)
+        hidden: false
+      comments:
+        title: Comments
+        sort_desc: score
+        facets: [source]
+      subreddits:
+        title: Subreddits
+        sort_desc: subscribers
+      projects:
+        title: Research projects
+      project_items:
+        title: Project items (what Claude marked relevant)
+      notes:
+        title: Notes (Claude's findings)
+      coverage:
+        title: Fetched windows (what is stored locally)
+      fetch_log:
+        title: Fetch log
+        sort_desc: id
+      source_health:
+        title: Source health (circuit breakers)
+      posts_fts: {hidden: true}
+      comments_fts: {hidden: true}
+      schema_migrations: {hidden: true}
+    queries:
+      recent_posts:
+        title: Recent posts
+        sql: |
+          select id, subreddit, title, score, num_comments, datetime(created_utc,'unixepoch') as created,
+                 comments_stored, 'https://www.reddit.com' || permalink as url
+          from posts order by created_utc desc limit 100
+      top_posts:
+        title: Top posts per subreddit (by comments)
+        sql: |
+          select subreddit, title, score, num_comments, 'https://www.reddit.com' || permalink as url
+          from posts where subreddit_lc = lower(:subreddit) order by num_comments desc limit 50
+        params: [subreddit]
+      search_posts:
+        title: Full-text search posts
+        sql: |
+          select p.id, p.subreddit, p.title, p.score, p.num_comments,
+                 snippet(posts_fts, 1, '[', ']', '…', 24) as match, 'https://www.reddit.com' || p.permalink as url
+          from posts_fts join posts p on p.rowid = posts_fts.rowid
+          where posts_fts match :q order by p.created_utc desc limit 100
+        params: [q]
+      search_comments:
+        title: Full-text search comments
+        sql: |
+          select c.id, c.post_id, c.author, c.score, snippet(comments_fts, 0, '[', ']', '…', 24) as match
+          from comments_fts join comments c on c.rowid = comments_fts.rowid
+          where comments_fts match :q order by c.score desc limit 100
+        params: [q]
+      posts_with_comments:
+        title: Posts whose comments are stored
+        sql: |
+          select id, subreddit, title, num_comments as reported, comments_stored as stored,
+                 round(1.0*comments_stored/nullif(num_comments,0),2) as completeness,
+                 datetime(comments_fetched_at,'unixepoch') as fetched
+          from posts where comments_fetched_at is not null order by comments_fetched_at desc
+      project_overview:
+        title: Projects with counts
+        sql: |
+          select p.id, p.name, p.question,
+                 (select count(*) from project_items i where i.project_id = p.id) as items,
+                 (select count(*) from notes n where n.project_id = p.id) as notes
+          from projects p order by p.id desc
+      project_items_view:
+        title: Items in a project
+        sql: |
+          select i.relevance, i.tags, i.note, po.subreddit, po.title, po.score, po.num_comments,
+                 'https://www.reddit.com' || po.permalink as url
+          from project_items i join projects p on p.id = i.project_id
+          left join posts po on i.kind = 'post' and po.id = i.ref_id
+          where p.name = :project order by coalesce(i.relevance, 0) desc
+        params: [project]
+      project_notes:
+        title: Notes in a project
+        sql: |
+          select n.id, n.title, n.body_md, datetime(n.created_at,'unixepoch') as created
+          from notes n join projects p on p.id = n.project_id where p.name = :project order by n.id desc
+        params: [project]
+      posts_per_day:
+        title: Posts per day (subreddit)
+        sql: |
+          select date(created_utc,'unixepoch') as day, count(*) as posts, sum(num_comments) as comments
+          from posts where subreddit_lc = lower(:subreddit) group by day order by day desc limit 90
+        params: [subreddit]
+      recent_fetches:
+        title: Recent fetches (errors first)
+        sql: |
+          select datetime(ts,'unixepoch') as at, source, kind, status, latency_ms, items, message
+          from fetch_log order by (status in ('ok')) , id desc limit 100
+      archive_coverage:
+        title: Stored windows by subreddit scope
+        sql: |
+          select scope, datetime(min(after_utc),'unixepoch') as from_, datetime(max(before_utc),'unixepoch') as to_,
+                 count(*) as fetches, sum(item_count) as items
+          from coverage group by scope order by max(fetched_at) desc
+      # ---- phase 3.5: ideas ------------------------------------------------------------------
+      ideas_board:
+        title: Ideas board (ranked)
+        sql: |
+          select i.id, i.title, i.status, i.maintenance_profile as maint, i.build_effort as effort, i.revenue_model,
+                 i.demand_score as demand, i.feasibility_score as feasible, i.total_score as total,
+                 (select count(*) from idea_evidence e where e.idea_id = i.id) as evidence, i.problem_statement
+          from ideas i where i.status != 'dropped' order by coalesce(i.total_score, -1) desc, i.id desc limit 200
+      ideas_zero_maintenance:
+        title: Ideas needing no server/DB (profile A or B)
+        sql: |
+          select i.id, i.title, i.status, i.maintenance_profile as maint, i.build_effort as effort, i.revenue_model,
+                 i.total_score as total, i.problem_statement
+          from ideas i where i.maintenance_profile in ('A','B') and i.status != 'dropped'
+          order by coalesce(i.total_score, -1) desc limit 200
+      idea_evidence_view:
+        title: Evidence for an idea
+        sql: |
+          select e.kind, p.subreddit, p.title, p.score, p.num_comments, e.quote, 'https://www.reddit.com' || p.permalink as url
+          from idea_evidence e left join posts p on e.kind = 'post' and p.id = e.ref_id
+          where e.idea_id = :idea_id order by coalesce(p.num_comments, 0) desc
+        params: [idea_id]
+      idea_set_status:
+        title: Set idea status (new / validating / building / shipped / dropped)
+        write: true
+        sql: update ideas set status = :status, updated_at = cast(strftime('%s','now') as integer) where id = :idea_id
+        params: [idea_id, status]
+        on_success_message: Idea status updated
+      # ---- phase 3.5: classification ---------------------------------------------------------
+      pain_points:
+        title: Classified pain points (best first)
+        sql: |
+          select c.id as label_id, p.subreddit, p.title, c.score,
+                 json_extract(c.labels_json, '$.pain_summary') as pain,
+                 json_extract(c.labels_json, '$.persona') as persona,
+                 json_extract(c.labels_json, '$.domain') as domain,
+                 json_extract(c.labels_json, '$.intensity') as intensity,
+                 json_extract(c.labels_json, '$.wtp_signal') as wtp,
+                 json_extract(c.labels_json, '$.maintenance_profile') as maint,
+                 json_extract(c.labels_json, '$.solution_type') as solution,
+                 json_extract(c.labels_json, '$.build_effort') as effort,
+                 c.review_status, 'https://www.reddit.com' || p.permalink as url
+          from classifications c join posts p on c.item_kind = 'post' and p.id = c.item_id
+          where c.is_positive = 1 and c.review_status != 'rejected' order by c.score desc limit 300
+      pain_points_zero_maintenance:
+        title: Pain points solvable with no server/DB (A or B)
+        sql: |
+          select c.id as label_id, p.subreddit, p.title, c.score,
+                 json_extract(c.labels_json, '$.pain_summary') as pain,
+                 json_extract(c.labels_json, '$.persona') as persona,
+                 json_extract(c.labels_json, '$.intensity') as intensity,
+                 json_extract(c.labels_json, '$.wtp_signal') as wtp,
+                 json_extract(c.labels_json, '$.maintenance_profile') as maint,
+                 json_extract(c.labels_json, '$.solution_type') as solution, c.review_status,
+                 'https://www.reddit.com' || p.permalink as url
+          from classifications c join posts p on c.item_kind = 'post' and p.id = c.item_id
+          where c.is_positive = 1 and c.review_status != 'rejected'
+            and json_extract(c.labels_json, '$.maintenance_profile') in ('A','B')
+          order by c.score desc limit 300
+      pain_by_domain:
+        title: Pain points by domain
+        sql: |
+          select json_extract(labels_json, '$.domain') as domain, count(*) as n,
+                 round(avg(score), 1) as avg_score,
+                 sum(json_extract(labels_json, '$.wtp_signal') = 'explicit') as explicit_wtp
+          from classifications where is_positive = 1 and review_status != 'rejected' group by 1 order by n desc
+      inbox_unclassified:
+        title: Inbox - stored posts not classified yet (newest first)
+        sql: |
+          select p.id, p.subreddit, p.title, p.score, p.num_comments, datetime(p.created_utc,'unixepoch') as created,
+                 'https://www.reddit.com' || p.permalink as url
+          from posts p where p.is_removed = 0 and not exists (
+            select 1 from classifications c where c.item_kind = 'post' and c.item_id = p.id)
+          order by p.created_utc desc limit 200
+      review_label:
+        title: Review a label (confirmed / rejected / auto)
+        write: true
+        sql: update classifications set review_status = :status, review_note = :note where id = :label_id
+        params: [label_id, status, note]
+        on_success_message: Review saved
+      queue_classification:
+        title: Ask Claude to classify (queues a request)
+        write: true
+        sql: |
+          insert into requests(kind, payload_json, status, created_by, created_at)
+          values ('classify', json_object('taxonomy', :taxonomy, 'subreddit', :subreddit, 'note', :note),
+                  'pending', 'dashboard', cast(strftime('%s','now') as integer))
+        params: [taxonomy, subreddit, note]
+        on_success_message: Queued. Claude picks it up with get_pending_requests in its next session.
+      queue_fetch_comments:
+        title: Queue "fetch comments" for a post (worker handles it)
+        write: true
+        sql: |
+          insert into requests(kind, payload_json, status, created_by, created_at)
+          values ('fetch_comments', json_object('post_id', :post_id), 'pending', 'dashboard', cast(strftime('%s','now') as integer))
+        params: [post_id]
+        on_success_message: Queued. Runs on the next worker cycle (harvest worker / harvest sync).
+      # ---- phase 3.5: sync -------------------------------------------------------------------
+      watches_view:
+        title: Watches (what is kept in sync)
+        sql: |
+          select name, subreddit, query, enabled, schedule_s / 3600.0 as every_h,
+                 datetime(backfill_after,'unixepoch') as keeps_back_to, datetime(last_run_at,'unixepoch') as last_run,
+                 datetime(next_run_at,'unixepoch') as next_run, last_status, last_error, new_items_total
+          from watches order by name
+      sync_runs_view:
+        title: Recent sync runs
+        sql: |
+          select s.id, w.name as watch, datetime(s.started_at,'unixepoch') as started, s.status, s.new_posts, s.requests,
+                 s.sources, s.error from sync_runs s join watches w on w.id = s.watch_id order by s.id desc limit 100
+      requests_view:
+        title: Request queue
+        sql: |
+          select id, kind, status, created_by, payload_json, datetime(created_at,'unixepoch') as created,
+                 datetime(completed_at,'unixepoch') as completed, result_json
+          from requests order by id desc limit 100
+      sync_now:
+        title: Sync now (queues a request; worker or `harvest sync` runs it)
+        write: true
+        sql: |
+          insert into requests(kind, payload_json, status, created_by, created_at)
+          values ('sync', json_object('watch', nullif(:watch, '')), 'pending', 'dashboard', cast(strftime('%s','now') as integer))
+        params: [watch]
+        on_success_message: Queued. Leave watch empty to sync all.
+      watch_enable:
+        title: Enable / disable a watch (enabled = 1 or 0)
+        write: true
+        sql: update watches set enabled = :enabled where name = :name
+        params: [name, enabled]
+        on_success_message: Watch updated
+      watch_add_query:
+        title: Add a watch
+        write: true
+        sql: |
+          insert into watches(name, subreddit, query, backfill_after, schedule_s, max_age_s, enabled, created_at, next_run_at)
+          values (:name, :subreddit, nullif(:query, ''), cast(strftime('%s','now') as integer) - cast(:backfill_days as integer) * 86400,
+                  cast(:every_hours as integer) * 3600, 21600, 1, cast(strftime('%s','now') as integer), cast(strftime('%s','now') as integer))
+        params: [name, subreddit, query, backfill_days, every_hours]
+        on_success_message: Watch added; it syncs on the next worker cycle.

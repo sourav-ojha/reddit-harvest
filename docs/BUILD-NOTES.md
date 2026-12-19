@@ -1,0 +1,122 @@
+# Build notes (phases 0-3.5) — 2026-12-19
+
+Status: phases 0-3.5 of [PLAN.md](PLAN.md) implemented and tested (58 offline tests). Phase 4 (bulk dump importer)
+and phases 5-6 (AppToken, browser, proxies) are NOT built.
+
+## What exists
+| Area | Files |
+|---|---|
+| Config, time parsing | `config.py`, `timeutil.py` |
+| Core: wall detector, pacer, breaker, router | `core/detect.py`, `core/limiter.py`, `core/breaker.py`, `core/router.py`, `core/models.py` |
+| Sources | `sources/arctic.py`, `sources/pullpush.py`, `sources/base.py` |
+| Store | `store/migrations/001_init.sql`, `store/db.py`, `store/repo.py` (all SQL), `store/fts.py` (all FTS5 code) |
+| Service | `service.py` (local-first search, comments on demand, subreddit vetting, projects) |
+| Front doors | `cli.py`, `mcp_server.py` (12 tools), `dashboard/metadata.yml` (Datasette) |
+| Tests | 33 offline tests with recorded real responses (`tests/fixtures/`), 1 opt-in live test |
+
+## Design points that differ from / refine the plan
+- **Coverage table** (`coverage`) records which (scope, time-window) ranges are stored; a window is trusted if fetched
+  recently or fetched >= 3 days after it ended. Repeat searches make zero requests.
+- **PullPush is gated**: it may only answer for windows ending > 30 days ago (it was ~67 days stale in our test);
+  otherwise it would look "complete" while being stale.
+- **Archive text-query rejection** (`422 Timeout`, typical for very active subreddits like r/python) is detected as
+  `query_rejected` (short 3 s pacing penalty, no breaker hit); the service then fetches the window without the query and
+  uses the local FTS index.
+- **Pacing vs breaker**: rate limits / slow-downs only pace; blocks (403 page, captcha) trip the breaker after 2; 5xx after 3.
+  Breaker state is persisted in `source_health`, shared by CLI/MCP/dashboard processes.
+- **Read-only SQL** (`query_local`): read-only connection + `query_only` + authorizer (SELECT/READ/FUNCTION only,
+  plus the harmless `PRAGMA data_version` FTS5 needs) + 5 s progress-handler timeout + row cap. Tested against DROP,
+  DELETE, ATTACH, PRAGMA writable_schema, load_extension, multi-statement, CTE-DELETE.
+- **Upsert protection**: once a post is seen as removed, we keep the last real text and set `is_removed=1`.
+
+## Gotchas found while building
+- `mcp` 2.x renamed FastMCP to `MCPServer` (`from mcp.server.mcpserver import MCPServer`). Pin or adapt if the SDK changes again.
+- Arctic Shift sends `x-ratelimit-reset` but no `-remaining`; BAScraper asserts on `-remaining` and crashes. We never assert on it.
+- Archive `num_comments`/`score` are snapshots; the comment tree for a 46-comment post returned 37 comments (completeness 0.8).
+- Datasette names a database after its file stem; `harvest dashboard` re-keys the metadata to match.
+- BSD sed (macOS) needs `-i ''`; use python for scripted edits.
+
+## Verified live (2026-12-19)
+- Search r/SideProject 2026-11-01..08 sorted by comments: 200 posts in 2 requests, partial status + continuation note.
+- Repeat search: continued the uncovered window; fully covered windows make 0 requests.
+- Comments for post `1xktedk`: 37 stored via `/comments/tree`, 2nd call served from cache.
+- Local FTS ('invoice'), read-only SQL, Datasette canned queries, MCP stdio client (12 tools listed, DROP rejected).
+
+## Not verified / known gaps
+- Behaviour under a real Arctic Shift outage (covered only by mocked tests).
+- Very large comment trees (> 2000 comments, `more` stubs) beyond the unit fixture.
+- Registering the MCP server in the user's Claude config is left to the user (command in README).
+
+
+---
+
+# Phase 3.5 (added same day): classification, sync, ideas
+
+## What exists
+| Area | Files |
+|---|---|
+| Schema | `store/migrations/002_phase35.sql` (taxonomies, classifications, requests, watches, sync_runs, ideas, idea_evidence) |
+| SQL | `store/repo_p35.py` (mixed into `Repo`) |
+| Logic | `classify.py` (schema validation, default `pain_point` taxonomy + rubric, signal phrases, default score), `service_p35.py` (classification, request queue, watches/sync/lock/worker handler, ideas) |
+| Front doors | 18 more MCP tools (30 total), CLI: `watch add/list/remove`, `sync`, `worker`, `ideas`, `classified`; dashboard: 21 new queries incl. 7 writable |
+| Ops | `ops/com.reddit-harvest.worker.plist.example` (not installed) |
+
+## Design points
+- **Claude is the classifier**: `get_unclassified` returns a small batch + rubric + label schema; `save_classifications`
+  validates every item against the taxonomy schema (types, enums, ranges, required-if-positive, unknown fields) and rejects bad
+  ones with reasons, so malformed labels never reach the DB. Human-reviewed (confirmed/overridden) labels are never overwritten.
+- **Taxonomy versioning**: labels are keyed to a taxonomy *version*; defining a changed rubric/schema creates version N+1 and
+  all items become unclassified for it. Identical redefinition is a no-op.
+- **Pre-filter (no LLM)**: `prefilter='signals'` (default) keeps only posts with ~35 problem/tool-seeking phrases;
+  `signals_or_engaged` adds posts with score>=5 and comments>=5; `none` returns everything. `skip_noise` (default on) drops
+  solicitation titles ("what should I build?") and self-promo. Removed/deleted posts are never returned or counted.
+  `auto_skip=true` records filtered-out posts as pre-filter skips (`classified_by='prefilter'`, `is_positive`/`score` NULL, never
+  counted as negatives; `reset_prefilter_skips` undoes them) so they are not rescanned; `mark_skipped` records Claude's own rejects as
+  real negatives. The rubric+schema is sent once per server session. A scan is capped at 3000 rows.
+- **Request queue** (`requests`): dashboard and Claude both enqueue; `harvest worker`/`sync` handle `sync` and `fetch_comments`;
+  `classify` requests wait for Claude (`get_pending_requests` -> work -> `complete_request`). No API key anywhere.
+- **Sync = incremental via coverage**: a watch calls the same local-first `search_posts` over `[backfill_after, now]`, so only
+  uncovered/stale windows are fetched and unfinished backfill resumes automatically. Recent ~3 days are refetched each run
+  (archive lag) which also refreshes scores and removals. Partial/failed runs retry in 10 min; successful ones follow the schedule.
+- **Sync lock**: `fcntl.flock` on `<db>.sync.lock`; concurrent runs return `busy`.
+- **Idea score**: `total = demand^0.6 * (0.55*feasibility + 0.45*maintenance)^0.4` (maintenance A100 B85 C45 D15), computed when both
+  scores exist. Demand gates the score (a weighted sum let easy-but-unwanted ideas outrank wanted ones in run 1). `harvest ideas-rescore`
+  recomputes stored totals after a formula change.
+  `idea_get` returns a demand hint (evidence posts, distinct subreddits, total comments/score) to ground Claude's demand score.
+- **Dashboard writes** use Datasette writable canned queries (localhost, no auth). They insert into `requests` or update small
+  status columns; nothing in the UI calls an LLM.
+
+## Verified live (smoke DB with 800 real SideProject posts)
+- `get_unclassified` scanned 49 posts to return 3 signal-matching ones; save/validate/stats correct; ideas board, A/B filter,
+  pain-point, domain, inbox, watch and request views return rows; all four POST actions (queue classify, sync now, enable watch,
+  idea status) changed the DB; worker handled the `sync` request and left `classify` pending.
+
+## Run-1 follow-up fixes (2026-12-19)
+Fixes for the problems the first idea-mining run reported:
+- **Pacer**: a call refused by our own pacer sends no request, so it no longer counts toward `requests_made`; the message and
+  `retry_after_s` (attempt + provenance) say how long to wait. Tool docs tell Claude to call network tools sequentially.
+- **`find_subreddits`**: known subs cost 0 requests; activity is read from fresh local posts (<3d); `max_requests` (default 12) caps
+  the rest and unchecked names are listed. Result has `requests_made` and per-sub `activity_from`.
+- **Classification**: see pre-filter above; new optional fields `existing_free_solution`, `is_solicitation`, `is_self_promo`
+  (added to `pain_point` v1 in place, no version bump, existing labels stay valid; they lower the default score).
+- **Evidence**: comment evidence is joined through its post, so `subreddit`, `post_id` and a comment permalink are filled.
+- **Partial notes** now say which window is still uncovered.
+- Not done: a cluster view in the dashboard, batched subreddit existence checks (the archive has no multi-name endpoint),
+  and a per-call `search_posts` that walks back to `after` without a request budget (kept deliberately: budget protects the archive).
+
+## Run-2 follow-up fixes (2026-12-19)
+Run 2 (34 requests, 961 posts classified in total) showed the pre-filter had poor recall and `auto_skip` hid real signal:
+- Pre-filter rejects are stored as **skipped, not looked at** (NULL `is_positive`/`score`), not as negatives. Stats now report
+  `prefilter_skipped` and `labelled_negatives` separately. Old rows were normalised automatically at startup.
+- Threads with >= 15 comments are **never auto-skipped** (`held_back_busy_threads`, plus a tip to use `signals_or_engaged`).
+- Weak emotive phrases (tedious, frustrating, struggling with, ...) now need two hits to pass `signals`; one tool-seeking phrase suffices.
+- More solicitation title patterns ("what annoying task would you pay to never do again?", "what's your biggest ...").
+- New tool `reset_prefilter_skips(taxonomy, subreddit?, min_comments?)`. On the real DB 223 busy threads were reset to unclassified.
+- `query_local` output is capped (~40k chars, `truncated` + `note`); post evidence now also returns `post_id`.
+- Still open: a seeded-thread detector (OP dominating replies), cheaper existence checks for unknown subs (archive has no multi-name
+  endpoint), pacer refusal path not yet exercised in a real run.
+
+## Known gaps
+- Classification of comments is supported by the schema (`item_kind='comment'`) but there is no comment batch tool yet.
+- Dashboard actions are plain forms (Datasette); a richer UI (stage B) would give bulk review, clusters and charts.
+- Classification quality (Claude's labels) has not been evaluated; keep human review (`review_label`) on top picks.

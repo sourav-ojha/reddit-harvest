@@ -1,0 +1,14 @@
+# Copy to shops.yaml (git-ignored: candidates stay private until the shop owner opts in) and fill in.
+# Only `status: verified` shops are published, and only with optin + name + verified_on + evidence (build.py enforces it).
+inclusion_rule_version: 0
+shops:
+- shop: example-shop
+  url: https://www.etsy.com/shop/example-shop
+  source: https://www.reddit.com/r/Etsy/comments/POSTID/_/COMMENTID/   # where the shop was found
+  self_claim_no_ai: false
+  status: candidate            # candidate | verified | rejected
+  name: ''
+  category: ''
+  evidence: []                 # 1-2 lines of what you saw, e.g. "WIP photos on Instagram, 2 years of timelapses"
+  verified_on: null            # YYYY-MM-DD
+  optin: false                 # the owner asked to be listed

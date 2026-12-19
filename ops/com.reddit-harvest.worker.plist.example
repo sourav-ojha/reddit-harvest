@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Example launchd agent: runs the sync worker (no LLM) every 60 s while you are logged in.
+     Copy to ~/Library/LaunchAgents/com.reddit-harvest.worker.plist, fix the paths, then:
+       launchctl load ~/Library/LaunchAgents/com.reddit-harvest.worker.plist
+     Stop: launchctl unload ... (NOT installed automatically) -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.reddit-harvest.worker</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/ABSOLUTE/PATH/TO/reddit-harvest/.venv/bin/harvest</string>
+    <string>worker</string>
+    <string>--interval</string><string>60</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/tmp/reddit-harvest-worker.log</string>
+  <key>StandardErrorPath</key><string>/tmp/reddit-harvest-worker.err</string>
+</dict>
+</plist>

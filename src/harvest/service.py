@@ -16,14 +16,13 @@ from .config import Settings
 from .core.breaker import Breakers
 from .core.models import Routed
 from .core.router import Router
-from .normalize import normalize_comment, normalize_post, normalize_subreddit
+from .normalize import normalize_comment, normalize_post, normalize_subreddit, reddit_url
 from .sources.arctic import ArcticShift
 from .service_p35 import Phase35Service
 from .sources.pullpush import PullPush
 from .store.repo import QueryRejected, Repo
 from .timeutil import iso, parse_when
 
-REDDIT = "https://www.reddit.com"
 DAY = 86400
 
 
@@ -84,7 +83,7 @@ class HarvestService(Phase35Service):
             "age_days": round((self._now() - (p["created_utc"] or 0)) / DAY, 1),
             "snippet": text[:snippet_chars] + ("…" if len(text) > snippet_chars else ""),
             "removed": bool(p["is_removed"]),
-            "url": f"{REDDIT}{p['permalink']}" if p.get("permalink") else None,
+            "url": reddit_url(p.get("permalink")),
             "comments_stored": p.get("comments_stored"),
             "source": p.get("source"),
         }

@@ -149,8 +149,18 @@ def mcp() -> None:
 
 
 @app.command()
-def dashboard(port: int = 8001, host: str = "127.0.0.1") -> None:
-    """Stage-A dashboard: Datasette over the local database (read-only, localhost only)."""
+def dashboard(
+    port: int = 8001,
+    host: str = "127.0.0.1",
+    allow_remote: bool = typer.Option(False, "--allow-remote", help="Bind a non-loopback host. The write actions have NO "
+                                      "login: only use behind your own authentication (VPN, reverse proxy)."),
+) -> None:
+    """Stage-A dashboard: Datasette over the local database. Has write actions (queue work, set status) and no login,
+    so it only binds to loopback unless --allow-remote is given."""
+    if host not in ("127.0.0.1", "localhost", "::1") and not allow_remote:
+        typer.echo(f"Refusing to bind {host}: the dashboard's write actions have no authentication. "
+                   "Use 127.0.0.1, or pass --allow-remote if something else protects it.", err=True)
+        raise typer.Exit(2)
     s = Settings()
     s.ensure_dirs()
     HarvestService(s)  # make sure db exists and is migrated

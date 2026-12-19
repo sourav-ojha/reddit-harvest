@@ -7,9 +7,24 @@ often 0/1 and do not reflect final values. Raw JSON is kept so this can be re-de
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 REMOVED_TEXTS = {"[removed]", "[deleted]"}
+
+REDDIT = "https://www.reddit.com"
+_PERMALINK = re.compile(r"^/r/[A-Za-z0-9_]{1,40}/comments/[a-z0-9]{1,12}(?:/[^\s?#@\\]*)?$")
+
+
+def safe_permalink(value: Any) -> str | None:
+    """Archive data is third-party input: accept only a real Reddit post path (/r/<sub>/comments/<id>/...), else None.
+    Prevents links like '@evil.example/x' that would turn https://www.reddit.com + value into another host."""
+    return value if isinstance(value, str) and _PERMALINK.match(value) else None
+
+
+def reddit_url(permalink: Any) -> str | None:
+    p = safe_permalink(permalink)
+    return f"{REDDIT}{p}" if p else None
 
 
 def _int(v: Any, default: int | None = None) -> int | None:
@@ -41,7 +56,7 @@ def normalize_post(raw: dict[str, Any]) -> dict[str, Any]:
         "title": raw.get("title") or "",
         "selftext": selftext,
         "url": raw.get("url"),
-        "permalink": raw.get("permalink"),
+        "permalink": safe_permalink(raw.get("permalink")),
         "domain": raw.get("domain"),
         "score": _int(raw.get("score"), 0),
         "num_comments": _int(raw.get("num_comments"), 0),

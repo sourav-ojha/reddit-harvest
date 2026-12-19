@@ -242,3 +242,31 @@ def test_post_evidence_has_post_id_and_query_local_is_capped(svc, web):
     assert big["truncated"] and big["note"] and 0 < len(big["rows"]) < 6
     small = svc.query_local("select count(*) from posts")
     assert small["rows"] == [[6]] and not small["truncated"]
+
+
+# ------------------------------------------------------------------ security review follow-ups -----
+@pytest.mark.parametrize("bad", [
+    "@evil.example/x", "//evil.example/r/a/comments/abc/", "https://evil.example/r/a/comments/abc/",
+    "/r/a/comments/abc/x?y=1", "/u/someone", "javascript:alert(1)", "", None, 5, "/r/a/comments/abc/\\evil",
+])
+def test_unsafe_permalinks_are_dropped(bad):
+    from harvest.normalize import reddit_url, safe_permalink
+    assert safe_permalink(bad) is None and reddit_url(bad) is None
+
+
+def test_good_permalink_kept_and_posts_never_store_a_bad_one(svc, web):
+    from harvest.normalize import normalize_post, reddit_url
+    good = "/r/Etsy/comments/1ydk10t/im_so_sick_of_filtering/"
+    assert reddit_url(good) == "https://www.reddit.com" + good
+    raw = {**load("arctic_posts_search.json")["data"][0], "permalink": "@evil.example/x"}
+    assert normalize_post(raw)["permalink"] is None
+    web.on(is_("/posts/search"), json_resp({"data": [raw]}))
+    r = svc.search_posts(subreddit="SideProject", after="2026-12-10", before="2026-12-18")
+    assert r["items"] and all(i["url"] is None or i["url"].startswith("https://www.reddit.com/r/") for i in r["items"])
+
+
+def test_dashboard_refuses_non_loopback_host_without_flag():
+    from typer.testing import CliRunner
+    from harvest.cli import app
+    res = CliRunner().invoke(app, ["dashboard", "--host", "0.0.0.0"])
+    assert res.exit_code == 2 and "Refusing to bind" in res.output

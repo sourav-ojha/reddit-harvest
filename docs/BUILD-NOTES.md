@@ -116,6 +116,15 @@ Run 2 (34 requests, 961 posts classified in total) showed the pre-filter had poo
 - Still open: a seeded-thread detector (OP dominating replies), cheaper existence checks for unknown subs (archive has no multi-name
   endpoint), pacer refusal path not yet exercised in a real run.
 
+## Security review follow-ups (2026-12-19)
+- **Permalinks are validated** (`normalize.safe_permalink`): only `/r/<sub>/comments/<id>/...` is stored, anything else becomes NULL,
+  and every URL is built with `reddit_url()`. Archive data is third-party input; a value like `@evil.example/x` could otherwise
+  turn `https://www.reddit.com` + permalink into a link to another host. All 3500 stored posts already matched.
+- **Dashboard writes have no login** (Datasette writable queries, localhost design). `harvest dashboard` now refuses any non-loopback
+  `--host` unless `--allow-remote` is passed. Datasette's built-in CSRF protection still applies. Not done: requiring
+  `--root`/`allow: {id: root}` on every write query (adds a login link each start); add it if you ever expose the dashboard
+  beyond this machine or share the computer with other users.
+
 ## Known gaps
 - Classification of comments is supported by the schema (`item_kind='comment'`) but there is no comment batch tool yet.
 - Dashboard actions are plain forms (Datasette); a richer UI (stage B) would give bulk review, clusters and charts.

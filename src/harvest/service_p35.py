@@ -9,11 +9,11 @@ from contextlib import contextmanager
 from typing import Any
 
 from . import classify
+from .normalize import reddit_url
 from .timeutil import iso, parse_when
 
 DAY = 86400
 MAINT_POINTS = {"A": 100, "B": 85, "C": 45, "D": 15}
-REDDIT = "https://www.reddit.com"
 
 
 class Phase35Service:
@@ -97,7 +97,7 @@ class Phase35Service:
                     "id": r["id"], "subreddit": r["subreddit"], "title": r["title"],
                     "text": body[:max_chars] + ("…[truncated]" if len(body) > max_chars else ""),
                     "score": r["score"], "num_comments": r["num_comments"], "created": iso(r["created_utc"]),
-                    "signals": hits[:4], "url": f"{REDDIT}{r['permalink']}" if r["permalink"] else None,
+                    "signals": hits[:4], "url": reddit_url(r["permalink"]),
                 })
                 if len(items) >= limit:
                     break
@@ -220,7 +220,7 @@ class Phase35Service:
             return {"error": str(e), "fields": sorted(tax["schema"]["fields"])}
         for r in rows:
             r["created"] = iso(r.pop("created_utc", None))
-            r["url"] = f"{REDDIT}{r.pop('permalink')}" if r.get("permalink") else None
+            r["url"] = reddit_url(r.pop("permalink", None))
         return {"taxonomy": {"name": tax["name"], "version": tax["version"]}, "count": len(rows), "items": rows,
                 "stats": self.repo.classification_stats(tax["id"])}
 
@@ -463,7 +463,7 @@ class Phase35Service:
             link = e.pop("permalink", None)
             if link and e["kind"] == "comment":
                 link = f"{link.rstrip('/')}/{e['ref_id']}/"  # reddit resolves post-permalink + comment id
-            e["url"] = f"{REDDIT}{link}" if link else None
+            e["url"] = reddit_url(link)
             e["created"] = iso(e.pop("created_utc", None))
         return {"idea": idea, "evidence": ev, "demand_hint": hint,
                 "scoring": "total = demand^0.6 * (0.55*feasibility + 0.45*maintenance)^0.4 (maintenance A100 B85 C45 D15)"}

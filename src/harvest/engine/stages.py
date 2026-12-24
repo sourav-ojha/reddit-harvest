@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -21,7 +22,24 @@ DEMAND = {"problem": 3, "workaround": 3, "pricing": 3, "switching": 2, "unclear"
 # What could pass for the end of a data block, or for the header of the next record.
 _FORGED = re.compile(r"<(?=\s*/?\s*data\b)|(?:^|(?<=[\r\n\u2028\u2029]))[ \t]*\[(?=(?:post|item)\s)", re.I)
 # Addresses, with or without a scheme, so that text from a post cannot name a place for the web-enabled step to visit.
-_ADDRESS = re.compile(r"\S*(?:https?:|www\.)\S*|(?:[\w-]+\.)+[^\W\d_]{2,}\b(?:[/:?#]\S*)?|\b(?:\d{1,3}\.){3}\d{1,3}\b\S*", re.I)
+_ADDRESS = re.compile(
+    r"\S*(?:https?:|hxxps?:|www\.)\S*"
+    r"|(?:[\w-]+\.)+[^\W\d_]{2,}\b(?:[/:?#]\S*)?"                                           # names
+    r"|\b(?:\d{1,3}\.){3}\d{1,3}\b\S*"                                                      # IPv4
+    r"|\[?(?<![\w:])(?:[0-9a-f]{0,4}:){2,7}(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9a-f]{0,4})(?:%\w+)?\]?\S*",   # IPv6
+    re.I)
+_DOT = re.compile(r"\s*[\[({]\s*(?:\.|dot)\s*[\])}]\s*", re.I)                             # "example[.]com"
+
+
+def clean_brief(text: str) -> str:
+    """The brief is matched in the form a reader would understand it, so look-alike characters cannot hide an address."""
+    text = "".join(ch for ch in unicodedata.normalize("NFKC", text) if unicodedata.category(ch) != "Cf")
+    return _ADDRESS.sub("", _DOT.sub(".", text.replace("\u3002", ".")))[:700].strip()
+
+
+def one_line(text: str) -> str:
+    """For records that are one line each: no kind of line break may start a forged one."""
+    return fenced(" ".join(text.split()))
 
 
 def fenced(text: str) -> str:
@@ -236,7 +254,7 @@ class Cluster(Stage):
     def render(self, c, key, payload):
         want = set(payload["ids"])
         return "<data>\n" + "\n".join(
-            fenced(f"s{s['id']} | {s['actor']} | {s['job']} | {s['obstacle']}") + (" | against" if s["stance"] == "against" else "")
+            one_line(f"s{s['id']} | {s['actor']} | {s['job']} | {s['obstacle']}") + (" | against" if s["stance"] == "against" else "")
             for s in c.repo.engine_signals(c.id) if s["id"] in want) + "\n</data>"
 
     def accept(self, c, key, payload, res):
@@ -276,8 +294,9 @@ class Verify(PerOpportunity):
     def render(self, c, key, payload):
         o = self.opp(c, key)
         rows = c.repo.engine_opportunity_signals(o["id"])[:self.MAX_SHOWN]
-        return (fenced(f"Problem: {o['problem']}\nCustomer: {o['customer']}") + "\n\n<data>\n" +
-                "\n".join(fenced(f"s{s['id']} | {s['stance']} | r/{s['community']} | {s['quote']}".replace("\n", " ")) for s in rows) + "\n</data>")
+        head = [one_line(f"Problem: {o['problem']}"), one_line(f"Customer: {o['customer']}")]
+        said = [one_line(f"s{s['id']} | {s['stance']} | r/{s['community']} | {s['quote']}") for s in rows]
+        return "<data>\n" + "\n".join(head) + "\n</data>\n\n<data>\n" + "\n".join(said) + "\n</data>"
 
     def accept(self, c, key, payload, res):
         o, out = self.opp(c, key), res.output
@@ -286,7 +305,7 @@ class Verify(PerOpportunity):
         keep = [s for s in rows if s["id"] in same]     # not confirmed means not counted
         drop = [s["id"] for s in rows if s["id"] not in same]
         ev = outcome.count_evidence(keep)
-        brief = _ADDRESS.sub("", out["brief"])[:700].strip()
+        brief = clean_brief(out["brief"])
 
         def commit(now):
             c.repo.engine_drop_signals(o["id"], drop)
@@ -329,16 +348,16 @@ def dossier(c: Ctx, o: dict[str, Any]) -> tuple[str, set[str]]:
     src = [s for s in st if s["class"] == "source"][:30]
     ext = [s for s in st if s["class"] == "external"]
     r, e = c.repo.engine_outputs(c.id, "research")[o["cluster_key"]], o["evidence"]
-    lines = [fenced(f"Problem: {o['problem']}"), fenced(f"Customer: {o['customer']}"),
+    lines = ["The opportunity:", "<data>", one_line(f"Problem: {o['problem']}"), one_line(f"Customer: {o['customer']}"),
+             one_line(f"Searched for but not found: {'; '.join(r['not_found']) or 'nothing'}"), "</data>",
              f"Counted by code: {e['authors']} independent first-hand authors in {e['threads']} threads, {e['communities']} communities, "
              f"{e['weeks']} weeks; {e['against']} disagree; {e['stated_payment']} mention paying.",
-             f"Existing products solve this: {r['solved_by_existing']}", fenced(f"Searched for but not found: {'; '.join(r['not_found']) or 'nothing'}"), "",
+             f"Existing products solve this: {r['solved_by_existing']}", "",
              "Statements from discussions:", "<data>"]
     for s in src:
         g = sig[s["signal_id"]]
-        lines.append(f"{s['ref']} ({g['stance']}, {g['role']}, payment: {g['payment']}, workaround: {g['workaround'] or 'not stated'}): {s['text']}".replace("\n", " "))
-        lines[-1] = fenced(lines[-1])
-    lines += ["</data>", "", "Facts from the web:", "<data>"] + [fenced(f"{s['ref']} ({s['topic']}): {s['text']} [{s['url']}]") for s in ext] + ["</data>"]
+        lines.append(one_line(f"{s['ref']} ({g['stance']}, {g['role']}, payment: {g['payment']}, workaround: {g['workaround'] or 'not stated'}): {s['text']}"))
+    lines += ["</data>", "", "Facts from the web:", "<data>"] + [one_line(f"{s['ref']} ({s['topic']}): {s['text']} [{s['url']}]") for s in ext] + ["</data>"]
     return "\n".join(lines), {s["ref"] for s in src + ext}
 
 
@@ -366,7 +385,7 @@ class Skeptic(PerOpportunity):
         return {k: v["evaluation"]["product_concept"] for k, v in c.repo.engine_outputs(c.id, "evaluate").items()}
 
     def render(self, c, key, payload):          # it does not see the first evaluation's ratings
-        return f"Product concept: {fenced(payload)}\n{dossier(c, self.opp(c, key))[0]}"
+        return f"Product concept:\n<data>\n{one_line(payload)}\n</data>\n{dossier(c, self.opp(c, key))[0]}"
 
     def accept(self, c, key, payload, res):
         return outcome.clean_objections(res.output, dossier(c, self.opp(c, key))[1]), None

@@ -511,6 +511,98 @@ def sync_status() -> dict:
     return svc().sync_status()
 
 
+# ------------------------------------------------------------------------------------------------ evaluation ---
+# Research Quality v1 (C1): an isolated harness to MEASURE labelling quality. It never touches production labels,
+# findings, insights or project statistics (all storage is eval_* tables). See docs/PLAN-research-quality-v1.md.
+
+@mcp.tool()
+def eval_build_set(name: str, project: str, taxonomy: str | None = None, size: int = 60, test_size: int = 20,
+                   seed: int = 20260101, existing_target: int = 24, targets: dict | None = None,
+                   tool_aliases: dict | None = None, dry_run: bool = False, must_include: dict | None = None) -> dict:
+    """Select `size` stored posts of a project's sources (stratified by source, date, engagement, body length, content hint,
+    stored comments), freeze them with their stored comments, split dev/test (test = locked holdout) and copy the existing
+    production labels in as the 'baseline' run. must_include={post_id: why} forces known failure cases in. dry_run=true
+    previews without writing. Sets are immutable."""
+    return _wrap(svc().eval_build_set(name, project, taxonomy, size, test_size, seed, existing_target, targets, tool_aliases,
+                                      True, dry_run, must_include))
+
+
+@mcp.tool()
+def eval_start_run(set: str, label: str, kind: str = "reviewer", taxonomy: str | None = None, profile: str = "full",
+                   max_chars: int = 800) -> dict:
+    """Start an independent labelling run over the set. kind=reviewer forms the reference (blind, must use the set's
+    taxonomy); kind=candidate measures a pipeline version. profile: full (whole body + stored comments) | legacy (title +
+    first max_chars of body, like production)."""
+    return _wrap(svc().eval_start_run(set, label, kind, taxonomy, profile, max_chars))
+
+
+@mcp.tool()
+def eval_next_batch(set: str, run: str, limit: int = 10, split: str = "dev", confirm_holdout: bool = False,
+                    include_rubric: bool | None = None) -> dict:
+    """Next unlabelled posts for a run. Blind: shows no existing labels. split dev|test|all (test needs a candidate run, a
+    locked set and confirm_holdout; reviewer runs may label every split)."""
+    return _wrap(svc().eval_next_batch(set, run, limit, split, confirm_holdout, include_rubric))
+
+
+@mcp.tool()
+def eval_save_labels(set: str, run: str, results: list[dict], confirm_holdout: bool = False) -> dict:
+    """Save labels: results=[{post_id, labels, rationale}]. Validated against the run's taxonomy; a rationale is required;
+    existing labels are never overwritten."""
+    return _wrap(svc().eval_save_labels(set, run, results, confirm_holdout))
+
+
+@mcp.tool()
+def eval_compare(set: str, audit_size: int = 10) -> dict:
+    """Compare baseline + reviewer runs, record disagreements explicitly (status pending) and pick a random subset of
+    agreed items for the human to confirm. Never resolves a disagreement."""
+    return _wrap(svc().eval_compare(set, audit_size))
+
+
+@mcp.tool()
+def eval_review_queue(set: str, split: str = "dev", which: str = "all", limit: int = 8, offset: int = 0) -> dict:
+    """What the human must decide: disagreements and the random audit subset. Shows the post and what every run said."""
+    return _wrap(svc().eval_review_queue(set, split, which, limit, offset))
+
+
+@mcp.tool()
+def eval_adjudicate(set: str, decisions: list[dict], by: str = "human") -> dict:
+    """Record the HUMAN's decisions only (never your own guess): decisions=[{post_id, take: <run label>|'consensus',
+    override?: {field: value}, labels?: {...}, off_topic?: bool, exclude?: bool, note?}]. Creates ground-truth labels."""
+    return _wrap(svc().eval_adjudicate(set, decisions, by))
+
+
+@mcp.tool()
+def eval_lock(set: str, exclude_pending: bool = False) -> dict:
+    """Freeze the reference once disagreements are resolved. exclude_pending=true excludes unresolved items explicitly."""
+    return _wrap(svc().eval_lock(set, exclude_pending))
+
+
+@mcp.tool()
+def eval_score(set: str, run: str, split: str = "dev", confirm_holdout: bool = False, details: bool = True,
+               note: str | None = None) -> dict:
+    """Score a run against the reference: positive precision/recall, per-field and evidence-strength agreement, tool recall,
+    off-topic positives, confidence distribution. Reported on human-adjudicated items and on all reference items, with
+    numerators, denominators and 95% intervals. The holdout (test) is scored only after lock, with confirm_holdout, and
+    returns aggregates only."""
+    return _wrap(svc().eval_score(set, run, split, confirm_holdout, details, note))
+
+
+@mcp.tool()
+def eval_status(set: str | None = None) -> dict:
+    """List evaluation sets, or show one: selection distributions, runs, reference status, audit of the model consensus,
+    reference signal-type coverage and the holdout access log."""
+    return _wrap(svc().eval_status(set))
+
+
+@mcp.tool()
+def eval_fetch_comments(set: str, max_requests: int = 0, post_ids: list[str] | None = None) -> dict:
+    """OPTIONAL collection of comment context for set posts. max_requests=0 only lists; N is a HARD cap on archive requests
+    (no retries, paced). Post content stays frozen; comments are stored with provenance and a retrieval status
+    (retrieved | retrieved_partial | genuinely_zero | unavailable_in_archive | unavailable_deleted | failed). Posts labelled by
+    a reviewer or candidate run are never changed; imported baseline labels do not block."""
+    return _wrap(svc().eval_fetch_comments(set, max_requests, post_ids))
+
+
 def main() -> None:
     mcp.run()
 

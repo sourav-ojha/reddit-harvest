@@ -78,6 +78,176 @@ def sql(query: str, max_rows: int = 50) -> None:
     _out(_svc().query_local(query, max_rows=max_rows))
 
 
+
+eval_app = typer.Typer(help="Evaluation harness (Research Quality v1): measure labelling quality on an isolated set")
+app.add_typer(eval_app, name="eval")
+
+
+@eval_app.command("status")
+def eval_status_cmd(set: Optional[str] = typer.Argument(None)) -> None:
+    """List evaluation sets, or show one."""
+    _out(_svc().eval_status(set))
+
+
+@eval_app.command("build")
+def eval_build_cmd(name: str, project: str, size: int = 60, test_size: int = 20, seed: int = 20260101,
+                   dry_run: bool = typer.Option(False, "--dry-run")) -> None:
+    """Build an isolated, stratified evaluation set from a project's stored posts (use --dry-run to preview)."""
+    _out(_svc().eval_build_set(name, project, size=size, test_size=test_size, seed=seed, dry_run=dry_run))
+
+
+@eval_app.command("score")
+def eval_score_cmd(set: str, run: str, split: str = "dev", details: bool = True) -> None:
+    """Score a run against the reference (dev split; the holdout is scored through the MCP tool with confirm_holdout)."""
+    if split != "dev":
+        typer.echo("the holdout is scored only through eval_score with confirm_holdout=true", err=True)
+        raise typer.Exit(2)
+    _out(_svc().eval_score(set, run, split, False, details))
+
+run_app = typer.Typer(help="Research runs: from an objective to a ranked report of product opportunities")
+app.add_typer(run_app, name="run")
+
+
+def _provider():
+    from .engine.llm import ClaudeCodeProvider
+
+    return ClaudeCodeProvider()
+
+
+def _fail(msg: object) -> None:
+    typer.echo(str(msg), err=True)
+    raise typer.Exit(2)
+
+
+def _run_or_fail(svc: HarvestService, run_id: int) -> dict:
+    return svc.repo.engine_run(run_id) or _fail(f"run {run_id} does not exist")
+
+
+def _execute(svc: HarvestService, run_id: int) -> None:
+    import logging
+
+    from .engine.runner import EngineBusy, Runner
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    try:
+        status = Runner(svc, _provider()).run(run_id)
+    except EngineBusy as e:
+        _fail(e)
+    r, sp = svc.repo.engine_run(run_id), svc.repo.engine_spend(run_id)
+    typer.echo(f"run {run_id}: {status}" + (f" - {r['status_reason']}" if r["status_reason"] else ""))
+    typer.echo(f"usage: ${sp['settled_usd']:.2f} list-price equivalent of ${r['budget_usd']:.2f} (subscription use, not billed), {sp['calls']} calls")
+    if r["report_path"]:
+        typer.echo(f"report: {r['report_path']}")
+    if status not in ("completed", "cancelled"):
+        typer.echo(f"continue with: harvest run {'retry' if status == 'blocked' else 'resume'} {run_id}")
+        raise typer.Exit(1)
+
+
+@run_app.command("start")
+def run_start(
+    project: str = typer.Option(..., "--project", "-p"),
+    objective: str = typer.Option(..., "--objective", "-o"),
+    subs: Optional[str] = typer.Option(None, "--subs", help="comma-separated; default: the project's core and candidate communities"),
+    max_opportunities: int = typer.Option(5, "--max", help="ceiling for the shortlist, 1 to 5; never filled up"),
+    budget: float = typer.Option(15.0, help="limit as list-price equivalent in US dollars, at most 15"),
+    max_posts: int = 1000,
+    days: int = typer.Option(180, help="only posts of the last N days"),
+    collect: bool = typer.Option(True, "--collect/--no-collect", help="ask the archives for new posts and comments first"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="show what would be read and the limits; start nothing"),
+) -> None:
+    """Start a research run and wait for its report."""
+    from .engine.runner import RunConfig, Runner
+
+    svc = _svc()
+    try:
+        cfg = RunConfig(subreddits=[s.strip() for s in subs.split(",") if s.strip()] if subs else [], collect=collect, window_days=days,
+                        max_posts=max_posts, max_opportunities=max_opportunities, budget_usd=budget)
+        if budget < (need := Runner(svc, _provider()).minimum_budget(cfg)):
+            _fail(f"a limit of ${budget:.2f} is too small: with less than ${need:.2f} at least one stage could not start any call")
+        if dry_run:
+            p = svc.repo.project_row(project) or _fail(f"project {project!r} does not exist")
+            names = cfg.subreddits or [s["subreddit"] for s in svc.repo.project_sources(p["id"]) if s["role"] in ("core", "candidate")]
+            names = [n.lower().removeprefix("r/") for n in names]
+            now = svc._now()
+            n = len(svc.repo.engine_candidate_posts(names, now - days * 86400, now)) if names else 0
+            typer.echo(f"{n} stored posts in {len(names)} communities; at most {max_posts} are screened")
+            typer.echo("limits (list-price equivalent): " + ", ".join(f"{k} ${v:.2f}" for k, v in cfg.stage_limits().items()) + f"; total ${budget:.2f}")
+            return
+        run_id = Runner(svc, _provider()).create(project, objective, cfg)
+    except ValueError as e:
+        _fail(e)
+    typer.echo(f"run {run_id} started")
+    _execute(svc, run_id)
+
+
+@run_app.command("resume")
+def run_resume(run_id: int) -> None:
+    """Continue an interrupted or waiting run. Finished work is not repeated."""
+    svc = _svc()
+    _run_or_fail(svc, run_id)
+    _execute(svc, run_id)
+
+
+@run_app.command("retry")
+def run_retry(run_id: int) -> None:
+    """Try failed items again, then continue the run."""
+    svc = _svc()
+    r = _run_or_fail(svc, run_id)
+    if r["status"] in ("completed", "cancelled"):
+        _fail(f"run {run_id} is {r['status']}; start a new one")
+    typer.echo(f"{svc.repo.engine_requeue_dead(run_id)} failed items queued again")
+    _execute(svc, run_id)
+
+
+@run_app.command("cancel")
+def run_cancel(run_id: int) -> None:
+    """Stop a run. Active calls finish; a report about the finished part is written."""
+    from .engine.runner import EngineBusy, Runner
+
+    svc = _svc()
+    _run_or_fail(svc, run_id)
+    svc.repo.engine_set_run(run_id, cancel_requested=1)
+    try:
+        typer.echo(f"run {run_id}: {Runner(svc, _provider()).run(run_id)}")      # not active: takes effect now
+    except EngineBusy:
+        typer.echo(f"run {run_id}: will stop after its active calls")
+
+
+@run_app.command("status")
+def run_status(run_id: Optional[int] = typer.Argument(None), as_json: bool = typer.Option(False, "--json")) -> None:
+    """All runs, or progress, usage and problems of one."""
+    from .engine.runner import EngineBusy, Runner
+
+    svc = _svc()
+    if run_id is None:
+        _out(svc.repo.engine_runs())
+        return
+    r = _run_or_fail(svc, run_id)
+    try:
+        with Runner(svc, _provider()).lock():
+            active = False
+    except EngineBusy:
+        active = True
+    info = {k: r[k] for k in ("id", "project", "objective", "status", "status_reason", "report_path")}
+    info |= {"process_active": active, "stages": {k: v for k, v in svc.repo.engine_stage_counts(run_id).items() if not k.startswith("plan:")},
+             "list_price_equivalent_usd": svc.repo.engine_spend(run_id), "limit_usd": r["budget_usd"], "usage_by_stage": svc.repo.engine_usage(run_id),
+             "subscription_windows_last_seen": svc.repo.engine_quota(run_id)[1], "problems": svc.repo.engine_problems(run_id)}
+    if as_json:
+        _out(info)
+        return
+    note = " (process is not running; use resume)" if r["status"] == "running" and not active else ""
+    typer.echo(f"run {run_id} [{r['project']}]: {r['status']}{note}" + (f" - {r['status_reason']}" if r["status_reason"] else ""))
+    for k, v in info["stages"].items():
+        typer.echo(f"  {k:9}" + ", ".join(f"{n} {s}" for s, n in v.items()))
+    sp = info["list_price_equivalent_usd"]
+    typer.echo(f"  usage    ${sp['settled_usd']:.2f} settled + ${sp['reserved_usd']:.2f} reserved of ${r['budget_usd']:.2f} (list-price equivalent, not billed)")
+    for p in info["problems"]:
+        typer.echo(f"  problem  {p['stage']}: {p['items']} {p['status']} ({p['error_class']}) {(p['example'] or '')[:120]}")
+    if r["report_path"]:
+        typer.echo(f"  report   {r['report_path']}")
+
+
 watch_app = typer.Typer(help="Manage synced subreddits")
 app.add_typer(watch_app, name="watch")
 

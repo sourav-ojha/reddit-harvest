@@ -10,6 +10,8 @@ from typing import Any
 
 from . import db, fts
 from .repo_p35 import Phase35Repo
+from .repo_engine import EngineRepo
+from .repo_eval import EvalRepo
 from .repo_insights import InsightsRepo
 from .repo_ws import WorkspaceRepo
 
@@ -25,7 +27,7 @@ _ALLOWED_ACTIONS = {
 }
 
 
-class Repo(Phase35Repo, WorkspaceRepo, InsightsRepo):
+class Repo(Phase35Repo, WorkspaceRepo, InsightsRepo, EvalRepo, EngineRepo):
     def __init__(self, path: Path | str):
         self.path = str(path)
         self._local = threading.local()

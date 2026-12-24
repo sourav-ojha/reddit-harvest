@@ -14,10 +14,12 @@ import httpx
 
 from .config import Settings
 from .core.breaker import Breakers
+from .core.limiter import SharedPacer
 from .core.models import Routed
 from .core.router import Router
 from .normalize import normalize_comment, normalize_post, normalize_subreddit, reddit_url
 from .sources.arctic import ArcticShift
+from .service_eval import EvalService
 from .service_insights import InsightsService
 from .service_p35 import Phase35Service
 from .service_ws import WorkspaceService
@@ -29,7 +31,7 @@ from .timeutil import iso, parse_when
 DAY = 86400
 
 
-class HarvestService(Phase35Service, WorkspaceService, InsightsService):
+class HarvestService(Phase35Service, WorkspaceService, InsightsService, EvalService):
     def __init__(
         self,
         settings: Settings | None = None,
@@ -47,8 +49,10 @@ class HarvestService(Phase35Service, WorkspaceService, InsightsService):
             headers={"User-Agent": self.s.user_agent}, timeout=self.s.http_timeout_s, follow_redirects=False
         )
         self.sources = {
-            "arctic": ArcticShift(self.client, self.s.arctic_base, self.s.arctic_min_interval_s),
-            "pullpush": PullPush(self.client, self.s.pullpush_base, self.s.pullpush_min_interval_s),
+            "arctic": ArcticShift(self.client, self.s.arctic_base, self.s.arctic_min_interval_s,
+                                  pacer=SharedPacer("arctic", self.s.arctic_min_interval_s, repo)),
+            "pullpush": PullPush(self.client, self.s.pullpush_base, self.s.pullpush_min_interval_s,
+                                 pacer=SharedPacer("pullpush", self.s.pullpush_min_interval_s, repo)),
         }
         self.breakers = Breakers(
             repo, self.s.breaker_threshold, self.s.breaker_cooldown_s, self.s.breaker_max_cooldown_s, clock

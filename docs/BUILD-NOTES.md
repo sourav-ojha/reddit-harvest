@@ -196,6 +196,23 @@ allowed; global pages hide positives unless a taxonomy is chosen).
 - Still open (low): `project_brief.method.stats` is taxonomy-wide, not project-wide; the tag namespace is global when
   `tag_items` is called without a project.
 
+### Research Quality v1, Phase 1: evaluation harness (C1)
+Migration `006_eval_harness.sql` adds six `eval_*` tables (sets, items, runs, labels, reference, holdout log). Code:
+`store/repo_eval.py`, `eval_select.py` (deterministic stratified selection), `eval_metrics.py`, `service_eval.py`; 11 MCP tools
+`eval_*` and `harvest eval build|status|score`. Isolation is tested with a SQLite authorizer that fails any write outside
+`eval_*` during the whole workflow. Nothing in sampling, context, taxonomies, project defaults or statistics changed.
+See [EVAL-RUNBOOK.md](EVAL-RUNBOOK.md) and PLAN-research-quality-v1.md (C1).
+
+### Autonomous research runs (plan v4, Phase 1)
+
+- `engine/runner.py`: fixed order of stages, up to four model calls at once. Only the main thread writes to the database. A result, its derived rows and the item's `done` mark are committed together.
+- `engine/llm.py`: provider interface and the headless Claude Code adapter. `engine/stages.py`: what each stage sends and how its answer is checked. `engine/outcome.py`: evidence counting, outcome rules and ranking, no model involved. `engine/report.py`: Markdown from stored rows.
+- `store/migrations/007_engine.sql`: the run's own tables. A run writes to earlier tables only through normal collection (posts, comments and their fetch logs).
+- Posts in an evaluation set are excluded from runs, so that prompts cannot be tuned on them by accident.
+- `SharedPacer`: all processes now share one request queue per archive, stored in the database.
+- Prompts carry a version (`engine/prompts.py`), stored with every call. Change the version with any wording.
+- Claude Code checks its own cost limit only between turns, so one call can cost that limit plus one full turn. The runner reserves this worst case.
+
 ## Known gaps
 - Classification of comments is supported by the schema (`item_kind='comment'`) but there is no comment batch tool yet.
 - Dashboard has no drag-and-drop (idea stage is a dropdown) and no clustering view; charts are static SVG without zoom.

@@ -59,7 +59,7 @@ def test_migration_005_backfills_and_is_idempotent(tmp_path):
         conn.execute("INSERT INTO schema_migrations(version, applied_at) VALUES (?, 0)", (v,))
     conn.execute("INSERT INTO projects(name, created_at) VALUES ('old', 1)")
     conn.commit()
-    assert db.migrate(conn) == [5]
+    assert db.migrate(conn)[0] == 5          # 005 applies first; later migrations (006 eval harness) follow
     r = conn.execute("SELECT default_taxonomy, method_md FROM projects WHERE name='old'").fetchone()
     assert r["default_taxonomy"] == "pain_point" and r["method_md"] is None
     assert db.migrate(conn) == []

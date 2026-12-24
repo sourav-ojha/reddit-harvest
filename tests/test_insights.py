@@ -2,7 +2,6 @@
 subreddit explorer, seeded-thread stat, and the dashboard routes and writes that use them."""
 import csv
 import io
-import time
 
 import pytest
 from starlette.testclient import TestClient
@@ -99,7 +98,7 @@ def test_subreddit_explorer(ws):
 def test_terms_and_rising(ws):
     assert _terms("Invoice templates", "the best invoice tool") >= {"invoice", "invoice templates", "tool", "templates"}
     assert "the" not in _terms("the and of", "")
-    now = int(time.time())
+    now = ws._now()  # the service's fixed clock; mixing in the real date made this fail as time passed
     base = [("quiet title", "nothing special here")]
     add_posts(ws.repo, "growth", 30, now - 40 * DAY, base, step=DAY // 2)          # baseline window
     add_posts(ws.repo, "growthnew", 0, now, base)
@@ -115,7 +114,7 @@ def test_terms_and_rising(ws):
 
 
 def test_trends_digest_and_report(ws):
-    now = int(time.time())
+    now = ws._now()  # the service's fixed clock; mixing in the real date made this fail as time passed
     add_posts(ws.repo, "etsyx", 5, now - 2 * DAY, [("t", "b")])
     ws.project_add_subreddits("ideas", [{"name": "etsyx", "role": "core"}])
     ws.finding_add("ideas", "Buyers want a list", type="pain", confidence=0.7,

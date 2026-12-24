@@ -81,6 +81,30 @@ uv run harvest worker                # loop: run due watches + queued requests e
 `ops/com.reddit-harvest.worker.plist.example` shows how to run the worker under launchd (not installed automatically).
 Queued `classify` requests need Claude: it picks them up with `get_pending_requests`.
 
+## Research runs
+
+One command goes from an objective to a ranked report of at most five shortlisted product opportunities:
+
+```bash
+harvest run start --project my-project --objective "Small tools that online sellers would pay for"
+```
+
+It collects missing posts, screens them, extracts problem statements with exact quotes, groups them, researches the market on the web, rates each opportunity and writes `data/reports/run-<id>.md`. Every opportunity ends as SHORTLIST, RESEARCH FURTHER or REJECT. Five is a ceiling: the list is never filled up.
+
+```bash
+harvest run start ... --dry-run   # show stored posts and limits, start nothing
+harvest run status [ID]           # progress, usage, problems
+harvest run cancel ID             # active calls finish, a partial report is written
+harvest run resume ID             # after an interruption, a full quota window or an expired login
+harvest run retry ID              # try failed items again
+```
+
+- Model calls go through your local `claude` command and use your Claude subscription. Dollar amounts are list-price equivalents, not bills. The limit is $15 per run; a call starts only if its worst case still fits.
+- A run pauses at 80% of the 5-hour window or 90% of the weekly window, so that it does not use up your own quota.
+- Runs are started by hand. Nothing is scheduled.
+
+Design: [milestones](docs/PHASE1-MILESTONES.md). Measurements and limitations: [results](docs/PHASE1-RESULTS.md).
+
 ## CLI examples
 
 ```bash

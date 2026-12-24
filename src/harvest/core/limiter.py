@@ -39,3 +39,27 @@ class Pacer:
     def penalize(self, seconds: float) -> None:
         with self._lock:
             self._next_slot = max(self._next_slot, self._clock() + seconds)
+
+
+class SharedPacer(Pacer):
+    """The same pacing, kept in the database: command line, MCP servers, dashboard and research runs share one queue per
+    archive instead of each keeping its own."""
+
+    def __init__(self, source: str, min_interval_s: float, store, clock: Callable[[], float] = time.time,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        super().__init__(min_interval_s, clock, sleep)
+        self.source, self.store = source, store
+
+    def wait_time(self) -> float:
+        return self.store.source_slot_wait(self.source, self._clock())
+
+    def acquire(self, max_wait_s: float | None = None) -> bool:
+        wait = self.store.reserve_source_slot(self.source, self.min_interval_s, self._clock(), max_wait_s)
+        if wait is None:
+            return False
+        if wait > 0:
+            self._sleep(wait)
+        return True
+
+    def penalize(self, seconds: float) -> None:
+        self.store.push_source_slot(self.source, self._clock() + seconds)

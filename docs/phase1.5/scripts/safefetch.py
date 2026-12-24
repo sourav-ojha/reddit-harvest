@@ -13,6 +13,7 @@ import urllib.request
 
 
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_GLOBAL_V6 = ipaddress.ip_network("2000::/3")             # the only IPv6 space handed out for the public internet
 
 
 def is_public(address):
@@ -23,7 +24,7 @@ def is_public(address):
             inner = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
         if inner:
             ip = inner
-    return ip.is_global and not ip.is_multicast
+    return ip.is_global and not ip.is_multicast and (ip.version == 4 or ip in _GLOBAL_V6)
 
 
 def connect_public(host, port, timeout=20):
@@ -113,4 +114,5 @@ def browser_proxy():
 def launch_options():
     """Arguments for Playwright's chromium.launch()."""
     # WebRTC sends UDP around any HTTP proxy unless told not to; QUIC is UDP too
-    return {"proxy": browser_proxy(), "args": ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-quic"]}
+    return {"proxy": browser_proxy(), "chromium_sandbox": True,            # Playwright leaves it off by default
+            "args": ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-quic"]}

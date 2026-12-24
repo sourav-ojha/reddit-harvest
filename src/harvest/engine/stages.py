@@ -18,6 +18,17 @@ DAY = 86400
 DEMAND = {"problem": 3, "workaround": 3, "pricing": 3, "switching": 2, "unclear": 1}
 
 
+# What could pass for the end of a data block, or for the header of the next record.
+_FORGED = re.compile(r"<(?=\s*/?\s*data\b)|(?:^|(?<=[\r\n\u2028\u2029]))[ \t]*\[(?=(?:post|item)\s)", re.I)
+# Addresses, with or without a scheme, so that text from a post cannot name a place for the web-enabled step to visit.
+_ADDRESS = re.compile(r"\S*(?:https?:|www\.)\S*|(?:[\w-]+\.)+[^\W\d_]{2,}\b(?:[/:?#]\S*)?|\b(?:\d{1,3}\.){3}\d{1,3}\b\S*", re.I)
+
+
+def fenced(text: str) -> str:
+    """Text from strangers, made unable to leave its <data> block. Ordinary text is returned unchanged."""
+    return _FORGED.sub(lambda m: m[0].replace("<", "\u2039").replace("[", "("), text)
+
+
 class BadAnswer(Exception):
     """The answer has the right shape but cannot be used; the item is retried."""
 
@@ -122,7 +133,7 @@ class Triage(Stage):
 
     def render(self, c, key, payload):
         posts = [c.repo.engine_thread(i, 0)[0] for i in payload]
-        body = "\n\n".join(f"[post {p['id']}] r/{p['subreddit']}\nTitle: {p['title']}\n{(p['selftext'] or '')[:2000]}" for p in posts)
+        body = "\n\n".join(f"[post {p['id']}] r/{p['subreddit']}\nTitle: {fenced(p['title'] or '')}\n{fenced((p['selftext'] or '')[:2000])}" for p in posts)
         return f"Research objective: {c.run['objective']}\n\n<data>\n{body}\n</data>"
 
     def accept(self, c, key, payload, res):
@@ -179,8 +190,8 @@ class Extract(Stage):
         out = []
         for pid in payload:
             post, comments = c.repo.engine_thread(pid, c.cfg.comments_per_thread)
-            items = {post["id"]: ("post", post["author"], post["created_utc"], text_of(post)[:4000])}
-            items |= {x["id"]: ("comment", x["author"], x["created_utc"], x["body"][:1200]) for x in comments}
+            items = {post["id"]: ("post", post["author"], post["created_utc"], fenced(text_of(post)[:4000]))}
+            items |= {x["id"]: ("comment", x["author"], x["created_utc"], fenced(x["body"][:1200])) for x in comments}
             out.append((post, items))
         return out
 
@@ -225,7 +236,7 @@ class Cluster(Stage):
     def render(self, c, key, payload):
         want = set(payload["ids"])
         return "<data>\n" + "\n".join(
-            f"s{s['id']} | {s['actor']} | {s['job']} | {s['obstacle']}" + (" | against" if s["stance"] == "against" else "")
+            fenced(f"s{s['id']} | {s['actor']} | {s['job']} | {s['obstacle']}") + (" | against" if s["stance"] == "against" else "")
             for s in c.repo.engine_signals(c.id) if s["id"] in want) + "\n</data>"
 
     def accept(self, c, key, payload, res):
@@ -265,8 +276,8 @@ class Verify(PerOpportunity):
     def render(self, c, key, payload):
         o = self.opp(c, key)
         rows = c.repo.engine_opportunity_signals(o["id"])[:self.MAX_SHOWN]
-        return (f"Problem: {o['problem']}\nCustomer: {o['customer']}\n\n<data>\n" +
-                "\n".join(f"s{s['id']} | {s['stance']} | r/{s['community']} | {s['quote']}".replace("\n", " ") for s in rows) + "\n</data>")
+        return (fenced(f"Problem: {o['problem']}\nCustomer: {o['customer']}") + "\n\n<data>\n" +
+                "\n".join(fenced(f"s{s['id']} | {s['stance']} | r/{s['community']} | {s['quote']}".replace("\n", " ")) for s in rows) + "\n</data>")
 
     def accept(self, c, key, payload, res):
         o, out = self.opp(c, key), res.output
@@ -275,7 +286,7 @@ class Verify(PerOpportunity):
         keep = [s for s in rows if s["id"] in same]     # not confirmed means not counted
         drop = [s["id"] for s in rows if s["id"] not in same]
         ev = outcome.count_evidence(keep)
-        brief = re.sub(r"\S*(https?:|www\.)\S*", "", out["brief"])[:700].strip()
+        brief = _ADDRESS.sub("", out["brief"])[:700].strip()
 
         def commit(now):
             c.repo.engine_drop_signals(o["id"], drop)
@@ -297,7 +308,7 @@ class Research(PerOpportunity):
         return {k: done[k]["brief"] for k in keys[:c.cfg.max_researched]}
 
     def render(self, c, key, payload):
-        return f"Opportunity: {payload}\nConstraint: built and run by one person, near-zero ongoing maintenance, must earn revenue."
+        return f"Opportunity:\n<data>\n{fenced(payload)}\n</data>\nConstraint: built and run by one person, near-zero ongoing maintenance, must earn revenue."
 
     def accept(self, c, key, payload, res):
         o, seen = self.opp(c, key), set(res.trace.get("urls", []))
@@ -318,15 +329,16 @@ def dossier(c: Ctx, o: dict[str, Any]) -> tuple[str, set[str]]:
     src = [s for s in st if s["class"] == "source"][:30]
     ext = [s for s in st if s["class"] == "external"]
     r, e = c.repo.engine_outputs(c.id, "research")[o["cluster_key"]], o["evidence"]
-    lines = [f"Problem: {o['problem']}", f"Customer: {o['customer']}",
+    lines = [fenced(f"Problem: {o['problem']}"), fenced(f"Customer: {o['customer']}"),
              f"Counted by code: {e['authors']} independent first-hand authors in {e['threads']} threads, {e['communities']} communities, "
              f"{e['weeks']} weeks; {e['against']} disagree; {e['stated_payment']} mention paying.",
-             f"Existing products solve this: {r['solved_by_existing']}", f"Searched for but not found: {'; '.join(r['not_found']) or 'nothing'}", "",
+             f"Existing products solve this: {r['solved_by_existing']}", fenced(f"Searched for but not found: {'; '.join(r['not_found']) or 'nothing'}"), "",
              "Statements from discussions:", "<data>"]
     for s in src:
         g = sig[s["signal_id"]]
         lines.append(f"{s['ref']} ({g['stance']}, {g['role']}, payment: {g['payment']}, workaround: {g['workaround'] or 'not stated'}): {s['text']}".replace("\n", " "))
-    lines += ["</data>", "", "Facts from the web:", "<data>"] + [f"{s['ref']} ({s['topic']}): {s['text']} [{s['url']}]" for s in ext] + ["</data>"]
+        lines[-1] = fenced(lines[-1])
+    lines += ["</data>", "", "Facts from the web:", "<data>"] + [fenced(f"{s['ref']} ({s['topic']}): {s['text']} [{s['url']}]") for s in ext] + ["</data>"]
     return "\n".join(lines), {s["ref"] for s in src + ext}
 
 
@@ -354,7 +366,7 @@ class Skeptic(PerOpportunity):
         return {k: v["evaluation"]["product_concept"] for k, v in c.repo.engine_outputs(c.id, "evaluate").items()}
 
     def render(self, c, key, payload):          # it does not see the first evaluation's ratings
-        return f"Product concept: {payload}\n{dossier(c, self.opp(c, key))[0]}"
+        return f"Product concept: {fenced(payload)}\n{dossier(c, self.opp(c, key))[0]}"
 
     def accept(self, c, key, payload, res):
         return outcome.clean_objections(res.output, dossier(c, self.opp(c, key))[1]), None

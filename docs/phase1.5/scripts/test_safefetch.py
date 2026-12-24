@@ -81,10 +81,12 @@ def with_dns(lookup, fn, fake_socket=False):
         socket.getaddrinfo, socket.socket = real
 
 
+check("browser sandbox is on", safefetch.launch_options().get("chromium_sandbox") is True)
+
 print("## address rules")
 BAD = ["127.0.0.1", "0.0.0.0", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "224.0.1.1", "255.255.255.255",
        "::1", "::", "fe80::1", "fc00::1", "ff0e::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "2002:7f00:1::", "2002:c0a8:101::",
-       "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b:1::a00:1", "2001:db8::1"]
+       "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b:1::a00:1", "2001:db8::1", "fec0::1", "::7f00:1"]
 for ip in BAD:
     lookup, _ = fake_dns([ip])
     FakeSocket.used = []
